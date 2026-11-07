@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/api_config.dart';
+import '../../core/utils/server_time.dart';
 
 
 class UpcomingEvent {
@@ -43,6 +44,7 @@ class MemoryEntry {
 		required this.createdAt,
 		required this.tags,
 		required this.isAudio,
+		this.addedByUserId,
 	});
 
 	final int id;
@@ -50,6 +52,9 @@ class MemoryEntry {
 	final DateTime createdAt;
 	final List<String> tags;
 	final bool isAudio;
+
+	/// Set when a caretaker saved this memory for the patient.
+	final int? addedByUserId;
 
 	factory MemoryEntry.fromJson(Map<String, dynamic> json) {
 		final rawTags = json['tags'];
@@ -64,10 +69,10 @@ class MemoryEntry {
 		return MemoryEntry(
 			id: json['id'] as int,
 			content: (json['content'] as String?) ?? '',
-			createdAt:
-					DateTime.tryParse((json['created_at'] as String?) ?? '') ?? DateTime.now(),
+			createdAt: parseServerUtc(json['created_at'] as String?) ?? DateTime.now(),
 			tags: parsedTags.isEmpty ? const ['Other'] : parsedTags,
 			isAudio: (json['is_audio'] as bool?) ?? false,
+			addedByUserId: json['added_by_user_id'] as int?,
 		);
 	}
 }

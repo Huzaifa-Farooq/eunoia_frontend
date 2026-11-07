@@ -18,6 +18,15 @@ class AuthTokens {
   final String tokenType;
   final String userName;
 
+  AuthTokens copyWith({String? userName}) {
+    return AuthTokens(
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+      tokenType: tokenType,
+      userName: userName ?? this.userName,
+    );
+  }
+
   Map<String, String> toStorage() {
     return {
       'access_token': accessToken,
@@ -59,6 +68,7 @@ class AuthService {
     required String name,
     required String email,
     required String password,
+    String role = 'user', // 'user' or 'caretaker'
   }) async {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.registerPath}');
     final response = await _client.post(
@@ -68,6 +78,7 @@ class AuthService {
         'name': name,
         'email': email,
         'password': password,
+        'role': role,
       }),
     );
 
@@ -105,6 +116,50 @@ class AuthService {
     throw Exception(_extractErrorMessage(response));
   }
 
+  /// Signs in a patient's phone with the 6-digit code from their caretaker (no password).
+  Future<AuthTokens> joinWithCode(String code) async {
+    final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.joinPath}');
+    final response = await _client.post(
+      uri,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'code': code}),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      return AuthTokens(
+        accessToken: decoded['access_token'] as String,
+        refreshToken: decoded['refresh_token'] as String,
+        tokenType: decoded['token_type'] as String,
+        userName: (decoded['name'] as String?) ?? '',
+      );
+    }
+
+    throw Exception(_extractErrorMessage(response));
+  }
+
+  /// Gets fresh tokens with the refresh token (access tokens expire after a couple of hours).
+  Future<AuthTokens> refresh(AuthTokens tokens) async {
+    final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.refreshPath}');
+    final response = await _client.post(
+      uri,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'refresh_token': tokens.refreshToken}),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      return AuthTokens(
+        accessToken: decoded['access_token'] as String,
+        refreshToken: decoded['refresh_token'] as String,
+        tokenType: decoded['token_type'] as String,
+        userName: tokens.userName,
+      );
+    }
+
+    throw Exception(_extractErrorMessage(response));
+  }
+
   Future<void> saveSession({required AuthTokens tokens, required bool rememberMe}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_prefRememberMe, rememberMe);
@@ -132,6 +187,14 @@ class AuthService {
       'token_type': prefs.getString(_prefTokenType) ?? '',
       'name': prefs.getString(_prefUserName) ?? '',
     });
+  }
+
+  /// Keeps the remembered session in step after the name is edited in Settings.
+  Future<void> updateSavedName(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_prefRememberMe) ?? false) {
+      await prefs.setString(_prefUserName, name);
+    }
   }
 
   Future<void> clearSavedSession() async {

@@ -53,6 +53,7 @@ class UpcomingNotificationService {
   static const String _prefBefore = 'before_reminder_enabled';
   static const String _prefHour = 'daily_reminder_hour';
   static const String _prefMinute = 'daily_reminder_minute';
+  static const String _prefPermissionAsked = 'notification_permission_asked';
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   final TimelineService _timeline = TimelineService();
@@ -106,6 +107,36 @@ class UpcomingNotificationService {
     return null;
   }
 
+  /// Whether notifications are allowed right now. Never shows a prompt.
+  Future<bool> hasPermission() async {
+    if (!isSupported) return false;
+    await init();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (android != null) {
+      return await android.areNotificationsEnabled() ?? true;
+    }
+    final ios = _plugin
+        .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+    final options = await ios?.checkPermissions();
+    return options?.isEnabled ?? false;
+  }
+
+  /// Asks for permission once per install (e.g. right after sign-in).
+  /// After that the prompt is only shown when the user switches a reminder on.
+  Future<bool> requestPermissionOnce() async {
+    if (!isSupported) return false;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_prefPermissionAsked) ?? false) {
+      return hasPermission();
+    }
+    // Save first so a crash or app switch during the prompt cannot cause a second ask.
+    await prefs.setBool(_prefPermissionAsked, true);
+    return requestPermission();
+  }
+
+  /// Shows the system prompt. Only call this from a user action or [requestPermissionOnce];
+  /// calling it on every resume makes Android 13+ loop (prompt → resume → prompt …).
   Future<bool> requestPermission() async {
     if (!isSupported) return false;
     await init();
@@ -198,9 +229,9 @@ class UpcomingNotificationService {
       return;
     }
 
-    // Reminders default to enabled; make sure runtime permission is granted
-    // before scheduling or notifications will never be shown.
-    final granted = await requestPermission();
+    // Only check here. sync() runs on every resume, and asking from here would
+    // open the system prompt again each time the app comes back (Android 13+).
+    final granted = await hasPermission();
     if (!granted) {
       debugPrint('[notifications] permission not granted; skipping schedule sync.');
       await _plugin.cancelAll();

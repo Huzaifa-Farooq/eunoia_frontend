@@ -1,3 +1,5 @@
+import '../../../core/utils/server_time.dart';
+
 class ChatMessage {
   const ChatMessage({
     required this.id,
@@ -36,7 +38,7 @@ class ChatMessage {
       conversationId: json['conversation_id'] as int,
       content: (json['content'] as String?) ?? '',
       authorType: (json['author_type'] as String?) ?? 'agent',
-      createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
+      createdAt: parseServerUtc(json['created_at'] as String?) ?? DateTime.now(),
       labels: json['labels'] as String?,
       messageType: (json['message_type'] as String?)?.toLowerCase(),
       audioFileId: json['audio_file_id'] as int?,
