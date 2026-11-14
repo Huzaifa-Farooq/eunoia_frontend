@@ -27,6 +27,7 @@ class ApiConfig {
   static const String authPrefix = '/api/v1/auth';
   static const String loginPath = '$authPrefix/login';
   static const String registerPath = '$authPrefix/register';
+  static const String refreshPath = '$authPrefix/refresh';
 
   static const String conversationsPath = '/api/v1/conversations';
   static const String createConversationPath = '/api/v1/conversations/create';
@@ -41,4 +42,27 @@ class ApiConfig {
   static const String timelineUpcomingPath = '$timelinePrefix/upcoming';
 
   static String audioMessagePath(int messageId) => '$messagesPrefix/$messageId/audio';
+
+  static const String usersPrefix = '/api/v1/users';
+  static const String mePath = '$usersPrefix/me';
+  static const String updateMePath = '$usersPrefix/me/update';
+  static const String changePasswordPath = '$usersPrefix/me/change-password';
+
+  static const String carePrefix = '/api/v1/care';
+  static const String careLinkCodePath = '$carePrefix/link-code';
+  static const String careCaretakersPath = '$carePrefix/caretakers';
+  static const String careRemoveLinkPath = '$carePrefix/links/remove';
+  static const String careLinkPath = '$carePrefix/link';
+  static const String carePatientsPath = '$carePrefix/patients';
+  static const String careCreatePatientPath = '$carePrefix/patients/create';
+  static String carePatientPath(int patientId) => '$carePrefix/patients/$patientId';
+  static const String joinPath = '$authPrefix/join';
+
+  static const String remindersPrefix = '/api/v1/reminders';
+  static const String createReminderPath = '$remindersPrefix/create';
+  static const String deleteReminderPath = '$remindersPrefix/delete';
+  static const String reminderSchedulePath = '$remindersPrefix/schedule';
+
+  static const String alertsPrefix = '/api/v1/alerts';
+  static const String handleAlertPath = '$alertsPrefix/handle';
 }

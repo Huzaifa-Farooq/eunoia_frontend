@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
+import '../../../../core/widgets/aurora.dart';
 import '../../domain/chat_message.dart';
 
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
+    super.key,
     required this.message,
     this.isPlaying = false,
     this.onPlayAudio,
@@ -20,105 +23,68 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isUser = message.isUser;
-    final isAudio = message.isAudio;
-    final transcript = message.content.trim().isEmpty ? 'Voice message' : message.content;
-    final metaText = '${_formatDate(message.createdAt)} • ${_formatTime(message.createdAt)}';
-    final textColor = isUser ? Colors.white : BrandColors.navy;
-    final metaColor = isUser ? Colors.white70 : BrandColors.hint;
+    return message.isUser ? _buildUser(context) : _buildAgent(context);
+  }
+
+  Widget _buildUser(BuildContext context) {
+    final labels = parseLabels(message.labels);
+    final transcript = message.content.trim();
 
     return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      alignment: Alignment.centerRight,
       child: GestureDetector(
         onTap: onTap,
         onLongPress: onLongPress,
         child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          constraints: const BoxConstraints(maxWidth: 320),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: isUser ? BrandColors.chatUserBubble : BrandColors.chatAgentBubble,
-            borderRadius: BorderRadius.circular(12),
+          margin: const EdgeInsets.symmetric(vertical: 5),
+          constraints: const BoxConstraints(maxWidth: 300),
+          padding: const EdgeInsets.fromLTRB(15, 12, 15, 10),
+          decoration: const BoxDecoration(
+            color: BrandColors.chatUserBubble,
+            border: Border.fromBorderSide(BorderSide(color: BrandColors.chatInputBorder)),
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(20),
+              topRight: Radius.circular(20),
+              bottomLeft: Radius.circular(20),
+              bottomRight: Radius.circular(6),
+            ),
           ),
           child: Column(
-            crossAxisAlignment:
-                isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              if (isAudio)
+              if (message.isAudio) ...[
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    GestureDetector(
-                      onTap: () => onPlayAudio?.call(message.id),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: isUser
-                              ? Colors.white.withOpacity(0.2)
-                              : BrandColors.blue.withOpacity(0.12),
-                        ),
-                        padding: const EdgeInsets.all(8),
-                        child: Icon(
-                          isPlaying ? Icons.pause : Icons.play_arrow,
-                          color: textColor,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.mic_rounded,
-                                size: 14,
-                                color: textColor,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                isPlaying ? 'Playing voice message' : 'Voice message',
-                                style: TextStyle(
-                                  color: textColor,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            transcript,
-                            style: TextStyle(
-                              color: textColor,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    PlayButton(playing: isPlaying, onTap: () => onPlayAudio?.call(message.id)),
+                    const SizedBox(width: 10),
+                    Flexible(child: VoiceWave(bars: 20, seed: message.id, color: BrandColors.blue)),
                   ],
-                )
-              else
-                Text(
-                  message.content,
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 15,
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.only(top: 8),
+                  decoration: const BoxDecoration(
+                    border: Border(top: BorderSide(color: BrandColors.chatInputBorder)),
+                  ),
+                  child: Text(
+                    transcript.isEmpty ? 'Voice message' : '“$transcript”',
+                    style: AppText.text(14, color: BrandColors.textMuted, height: 1.4).copyWith(fontStyle: FontStyle.italic),
                   ),
                 ),
-              const SizedBox(height: 6),
-              Text(
-                metaText,
-                style: TextStyle(
-                  color: metaColor,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
+              ] else
+                Text(message.content, style: AppText.text(15, height: 1.45)),
+              if (labels.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: labels.map((l) => CategoryTag(l, background: BrandColors.surface)).toList(),
                 ),
-              ),
+              ],
+              const SizedBox(height: 6),
+              Text(_meta(message.createdAt), style: AppText.muted(10.5)),
             ],
           ),
         ),
@@ -126,28 +92,141 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  String _formatTime(DateTime dt) {
-    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final minute = dt.minute.toString().padLeft(2, '0');
-    final period = dt.hour >= 12 ? 'PM' : 'AM';
-    return '$hour:$minute $period';
+  Widget _buildAgent(BuildContext context) {
+    final sources = message.referencedUserMessageIds?.length ?? 0;
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: GestureDetector(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 5),
+          constraints: const BoxConstraints(maxWidth: 320),
+          clipBehavior: Clip.antiAlias,
+          decoration: const BoxDecoration(
+            color: BrandColors.surface,
+            border: Border.fromBorderSide(BorderSide(color: BrandColors.grey)),
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(20),
+              topRight: Radius.circular(20),
+              bottomLeft: Radius.circular(6),
+              bottomRight: Radius.circular(20),
+            ),
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 3,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [BrandColors.blue, BrandColors.cyan],
+                    ),
+                  ),
+                ),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 11, 15, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                            const _AgentLabel(),
+                            const SizedBox(height: 5),
+                            Text(message.content, style: AppText.text(15, height: 1.5)),
+                            if (sources > 0) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: BrandColors.blueSoft,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.link_rounded, size: 15, color: BrandColors.blue),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      sources == 1 ? '1 source' : '$sources sources',
+                                      style: AppText.text(12.5, weight: FontWeight.w700, color: BrandColors.blue),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 6),
+                            Text(_meta(message.createdAt), style: AppText.muted(10.5)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
-  String _formatDate(DateTime dt) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
+  static String _meta(DateTime dt) {
+    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '$hour:$minute ${dt.hour >= 12 ? 'PM' : 'AM'}';
+  }
+}
+
+/// "✦ EUNOIA" label at the top of assistant messages.
+class _AgentLabel extends StatelessWidget {
+  const _AgentLabel();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.auto_awesome_rounded, size: 12, color: BrandColors.blue),
+        const SizedBox(width: 5),
+        Text('EUNOIA', style: AppText.eyebrow(color: BrandColors.blue).copyWith(fontSize: 11)),
+      ],
+    );
+  }
+}
+
+/// Assistant-style bubble used while waiting for a reply.
+class AgentStatusBubble extends StatelessWidget {
+  const AgentStatusBubble({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
+        decoration: BoxDecoration(
+          color: BrandColors.surface,
+          border: Border.all(color: BrandColors.grey),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
+            bottomLeft: Radius.circular(6),
+            bottomRight: Radius.circular(20),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [const _AgentLabel(), const SizedBox(height: 6), child],
+        ),
+      ),
+    );
   }
 }

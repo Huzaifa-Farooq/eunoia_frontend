@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/brand_colors.dart';
+import '../../core/widgets/aurora.dart';
 import '../auth/auth_service.dart';
 import 'notification_service.dart';
 
@@ -18,6 +20,7 @@ class _DailyReminderCardState extends State<DailyReminderCard> {
   bool _daily = false;
   bool _before = false;
   bool _loaded = false;
+  bool _blocked = false;
   TimeOfDay _time = const TimeOfDay(hour: 8, minute: 0);
 
   @override
@@ -30,11 +33,13 @@ class _DailyReminderCardState extends State<DailyReminderCard> {
     final daily = await _service.isDailyEnabled();
     final before = await _service.isBeforeEnabled();
     final time = await _service.reminderTime();
+    final allowed = await _service.hasPermission();
     if (!mounted) return;
     setState(() {
       _daily = daily;
       _before = before;
       _time = time;
+      _blocked = !allowed;
       _loaded = true;
     });
   }
@@ -47,6 +52,7 @@ class _DailyReminderCardState extends State<DailyReminderCard> {
     final turningOn = (newDaily && !_daily) || (newBefore && !_before);
     if (turningOn) {
       final granted = await _service.requestPermission();
+      if (mounted) setState(() => _blocked = !granted);
       if (!granted) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -76,51 +82,119 @@ class _DailyReminderCardState extends State<DailyReminderCard> {
   Widget build(BuildContext context) {
     if (!_service.isSupported) return const SizedBox.shrink();
 
-    const titleStyle = TextStyle(color: BrandColors.navy, fontWeight: FontWeight.w600);
-    const subtitleStyle = TextStyle(color: BrandColors.hint, fontSize: 12);
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: BrandColors.chatInputBorder),
-      ),
+    return AuroraCard(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(Icons.notifications_active_outlined, color: BrandColors.blue),
-              SizedBox(width: 10),
-              Text('Reminders', style: titleStyle),
-            ],
-          ),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Morning summary', style: titleStyle),
-            subtitle: const Text("A summary of each day's memories", style: subtitleStyle),
+          _ReminderRow(
+            icon: Icons.wb_sunny_outlined,
+            iconColor: BrandColors.warning,
+            iconBg: BrandColors.warningSoft,
+            title: 'Morning summary',
+            subtitle: "A summary of each day's memories",
             value: _daily,
             onChanged: _loaded ? (v) => _update(daily: v) : null,
           ),
           if (_daily)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _pickTime,
-                icon: const Icon(Icons.schedule, size: 18),
-                label: Text('Morning time: ${_time.format(context)}'),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: _pickTime,
+              child: Container(
+                margin: const EdgeInsets.only(left: 48, bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: BrandColors.chatAgentBubble, borderRadius: BorderRadius.circular(12)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.schedule_rounded, size: 16, color: BrandColors.blue),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text('Morning time: ${_time.format(context)}',
+                          style: AppText.text(13, weight: FontWeight.w700, color: BrandColors.blue)),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.expand_more_rounded, size: 16, color: BrandColors.blue),
+                  ],
+                ),
               ),
             ),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('1 hour before', style: titleStyle),
-            subtitle: const Text('A reminder before each memory with a date', style: subtitleStyle),
+          const Divider(height: 1, color: BrandColors.grey),
+          _ReminderRow(
+            icon: Icons.notifications_none_rounded,
+            iconColor: BrandColors.catStudy,
+            iconBg: BrandColors.catStudySoft,
+            title: '1 hour before',
+            subtitle: 'A reminder before each memory with a date',
             value: _before,
             onChanged: _loaded ? (v) => _update(before: v) : null,
           ),
+          if (_blocked && (_daily || _before))
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(color: BrandColors.warningSoft, borderRadius: BorderRadius.circular(12)),
+              child: Row(
+                children: [
+                  const Icon(Icons.notifications_off_outlined, size: 18, color: BrandColors.warning),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Notifications are blocked, so these reminders will not show. Allow them in your phone\'s Settings › Apps › Eunoia.',
+                      style: AppText.text(12.5, weight: FontWeight.w600, color: BrandColors.warning),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReminderRow extends StatelessWidget {
+  const _ReminderRow({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBg,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(color: iconBg, borderRadius: BorderRadius.circular(11)),
+            child: Icon(icon, size: 19, color: iconColor),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: AppText.text(14, weight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(subtitle, style: AppText.muted(12)),
+              ],
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
         ],
       ),
     );
