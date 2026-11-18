@@ -112,7 +112,15 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
               ..._memories.map(
                 (m) => Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                  child: PatientMemoryCard(memory: m, myUserId: widget.myUserId),
+                  child: PatientMemoryCard(
+                    memory: m,
+                    myUserId: widget.myUserId,
+                    onStatusChange: (s) => _careService.updateMemoryStatus(
+                      accessToken: widget.tokens.accessToken,
+                      messageId: m.id,
+                      status: s,
+                    ),
+                  ),
                 ),
               ),
           ],

@@ -6,6 +6,8 @@ import '../../core/config/api_config.dart';
 import '../../core/utils/server_time.dart';
 import '../timeline/timeline_service.dart';
 import 'domain/care_models.dart';
+import '../reports/report_models.dart';
+import '../../core/utils/item_status.dart';
 
 /// A 6-digit code from the server and when it stops working.
 class LinkCode {
@@ -125,10 +127,14 @@ class CareService {
   Future<(CareLink, LinkCode)> createPatient({
     required String accessToken,
     required String name,
+    required String email,
+    required String password,
     String? relationshipType,
   }) async {
     final body = await _post(accessToken, ApiConfig.careCreatePatientPath, {
       'name': name,
+      'email': email,
+      'password': password,
       'relationship_type': relationshipType,
     }) as Map<String, dynamic>;
     return (
@@ -169,10 +175,44 @@ class CareService {
     return MemoryEntry.fromJson(body as Map<String, dynamic>);
   }
 
+  // ── Status ────────────────────────────────────────────────────────────────
+
+  /// Works for the user's own memories and for a linked patient's.
+  Future<void> updateMemoryStatus({
+    required String accessToken,
+    required int messageId,
+    required ItemStatus status,
+  }) async {
+    await _post(accessToken, ApiConfig.messageStatusPath, {'message_id': messageId, 'status': status.apiValue});
+  }
+
+  Future<void> updateReminderStatus({
+    required String accessToken,
+    required int reminderId,
+    required ItemStatus status,
+  }) async {
+    await _post(accessToken, ApiConfig.reminderStatusPath(reminderId), {'status': status.apiValue});
+  }
+
+  // ── Reports ───────────────────────────────────────────────────────────────
+
+  /// offset 0 is the current day/week/month, -1 the one before.
+  Future<ProgressReport> getReport({
+    required String accessToken,
+    required ReportPeriod period,
+    int offset = 0,
+    int? patientId,
+  }) async {
+    final query = 'period=${period.name}&offset=$offset${patientId == null ? '' : '&patient_id=$patientId'}';
+    final body = await _get(accessToken, '${ApiConfig.reportsPath}?$query');
+    return ProgressReport.fromJson(body as Map<String, dynamic>);
+  }
+
   // ── Reminders ─────────────────────────────────────────────────────────────
 
-  Future<List<CareReminder>> listReminders({required String accessToken, required int patientId}) async {
-    final body = await _get(accessToken, '${ApiConfig.remindersPrefix}/?patient_id=$patientId');
+  Future<List<CareReminder>> listReminders({required String accessToken, int? patientId}) async {
+    final query = patientId == null ? '' : '?patient_id=$patientId';
+    final body = await _get(accessToken, '${ApiConfig.remindersPrefix}/$query');
     return (body as List<dynamic>).map((e) => CareReminder.fromJson(e as Map<String, dynamic>)).toList();
   }
 

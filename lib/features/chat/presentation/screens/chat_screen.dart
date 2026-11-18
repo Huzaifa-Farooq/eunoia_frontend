@@ -15,6 +15,9 @@ import '../../domain/chat_message.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/pending_message_bubble.dart';
 import '../widgets/waiting_bubble.dart';
+import '../../../../core/utils/item_status.dart';
+import '../../../../core/widgets/status_chip.dart';
+import '../../../care/care_service.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -36,6 +39,7 @@ class _ChatScreenState extends State<ChatScreen> {
   static const double _cancelSlideThreshold = -70;
   static const int _pageSize = 10;
   String _selectedOperation = 'memorize';
+  final CareService _careService = CareService();
 
   final ChatService _chatService = ChatService();
   final AudioRecorder _audioRecorder = AudioRecorder();
@@ -243,6 +247,13 @@ class _ChatScreenState extends State<ChatScreen> {
     return '$date at $time';
   }
 
+  Future<void> _updateMemoryStatus(int messageId, ItemStatus status) =>
+      _careService.updateMemoryStatus(
+        accessToken: widget.tokens.accessToken,
+        messageId: messageId,
+        status: status,
+      );
+
   Future<void> _showSourcesForAgentMessage(ChatMessage agentMessage) async {
     final referencedIds = agentMessage.referencedUserMessageIds ?? const <int>[];
     if (referencedIds.isEmpty) {
@@ -294,6 +305,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(source.content, style: AppText.text(14.5, height: 1.45)),
+                  const SizedBox(height: 8),
+                  ProgressStatusChip(
+                    key: ValueKey('source-status-${source.id}'),
+                    status: source.status,
+                    onChange: (s) => _updateMemoryStatus(source.id, s),
+                  ),
                   if (parseLabels(source.labels).isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Wrap(spacing: 6, runSpacing: 6, children: parseLabels(source.labels).map(CategoryTag.new).toList()),
@@ -762,6 +779,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               }
                             },
                             onLongPress: () => _deleteMessage(adjustedMessage),
+                            onStatusChange: _updateMemoryStatus,
                           );
                         },
                       ),

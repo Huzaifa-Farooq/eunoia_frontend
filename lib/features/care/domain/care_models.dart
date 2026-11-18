@@ -1,3 +1,4 @@
+import '../../../core/utils/item_status.dart';
 import '../../../core/utils/server_time.dart';
 import '../../timeline/timeline_service.dart';
 
@@ -67,6 +68,7 @@ class CareReminder {
     required this.requiresConfirmation,
     required this.alertIfMissed,
     required this.alertAfterMinutes,
+    this.status = ItemStatus.notStarted,
   });
 
   final int id;
@@ -81,6 +83,7 @@ class CareReminder {
   final bool requiresConfirmation;
   final bool alertIfMissed;
   final int alertAfterMinutes;
+  final ItemStatus status;
 
   factory CareReminder.fromJson(Map<String, dynamic> json) {
     final parts = (json['time_of_day'] as String).split(':');
@@ -95,6 +98,7 @@ class CareReminder {
       requiresConfirmation: (json['requires_confirmation'] as bool?) ?? true,
       alertIfMissed: (json['alert_if_missed'] as bool?) ?? true,
       alertAfterMinutes: (json['alert_after_minutes'] as int?) ?? 30,
+      status: ItemStatus.parse(json['status'] as String?),
     );
   }
 }

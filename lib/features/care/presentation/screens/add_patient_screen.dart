@@ -24,6 +24,9 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
   final CareService _careService = CareService();
   final TextEditingController _codeController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+  bool _obscure = true;
 
   _Way _way = _Way.link;
   String _relationship = _relationships.first;
@@ -33,11 +36,14 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
   // after creating an account: show its sign-in code
   CareLink? _created;
   LinkCode? _joinCode;
+  String? _createdEmail;
 
   @override
   void dispose() {
     _codeController.dispose();
     _nameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
@@ -64,18 +70,36 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
     }
 
     final name = _nameController.text.trim();
-    if (name.isEmpty) {
-      setState(() => _error = 'Enter their name');
+    final email = _emailController.text.trim().toLowerCase();
+    final password = _passwordController.text;
+    final error = name.isEmpty
+        ? 'Enter their name'
+        : email.isEmpty
+            ? 'Enter an email for their account'
+            : !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)
+                ? 'Enter a valid email'
+                : password.length < 6
+                    ? 'Use at least 6 characters for the password'
+                    : null;
+    if (error != null) {
+      setState(() => _error = error);
       return;
     }
     setState(() => _busy = true);
     try {
-      final (link, code) = await _careService.createPatient(accessToken: token, name: name, relationshipType: _relationship);
+      final (link, code) = await _careService.createPatient(
+        accessToken: token,
+        name: name,
+        email: email,
+        password: password,
+        relationshipType: _relationship,
+      );
       if (!mounted) return;
       FocusScope.of(context).unfocus();
       setState(() {
         _created = link;
         _joinCode = code;
+        _createdEmail = email;
       });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -125,7 +149,7 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
           _WayCard(
             icon: Icons.person_add_alt_1_rounded,
             title: 'Create an account for them',
-            subtitle: 'Best for someone with memory loss. No email or password needed.',
+            subtitle: 'Best for someone with memory loss. You set their email and password.',
             selected: _way == _Way.create,
             onTap: () => setState(() {
               _way = _Way.create;
@@ -143,13 +167,45 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
               enabled: !_busy,
               style: AppText.heading(26, weight: FontWeight.w700).copyWith(letterSpacing: 6),
             )
-          else
+          else ...[
             AuroraTextField(
               controller: _nameController,
               hint: 'Their name, e.g. Fatima Khan',
               icon: Icons.person_outline_rounded,
               enabled: !_busy,
             ),
+            const SizedBox(height: 12),
+            AuroraTextField(
+              controller: _emailController,
+              hint: 'Their email, e.g. fatima@example.com',
+              icon: Icons.mail_outline_rounded,
+              keyboardType: TextInputType.emailAddress,
+              enabled: !_busy,
+            ),
+            const SizedBox(height: 12),
+            AuroraTextField(
+              controller: _passwordController,
+              hint: 'Password for their account',
+              icon: Icons.lock_outline_rounded,
+              obscure: _obscure,
+              enabled: !_busy,
+              onSubmitted: (_) => _submit(),
+              suffix: IconButton(
+                tooltip: _obscure ? 'Show password' : 'Hide password',
+                icon: Icon(
+                  _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  size: 19,
+                  color: BrandColors.hint,
+                ),
+                onPressed: () => setState(() => _obscure = !_obscure),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8, left: 4),
+              child: Text('Use at least 6 characters. Share it with them so they can sign in.',
+                  style: AppText.muted(12.5)),
+            ),
+          ],
           const SizedBox(height: 16),
           Text('YOU ARE THEIR', style: AppText.eyebrow()),
           const SizedBox(height: 8),
@@ -232,8 +288,14 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
           Text('ON THEIR PHONE', style: AppText.eyebrow()),
           const SizedBox(height: 8),
           const _Step(number: '1', text: 'Install and open Eunoia'),
-          const _Step(number: '2', text: 'On the Sign in screen, tap "Join with a code"'),
-          _Step(number: '3', text: 'Type ${code.pretty} and tap Join'),
+          if (_createdEmail != null)
+            _Step(number: '2', text: 'Sign in with $_createdEmail and the password you set'),
+          _Step(
+            number: _createdEmail != null ? '3' : '2',
+            text: _createdEmail != null
+                ? 'Or tap "Join with a code" and type ${code.pretty}'
+                : 'On the Sign in screen, tap "Join with a code" and type ${code.pretty}',
+          ),
           const SizedBox(height: 18),
           PrimaryButton(
             label: 'Open $name\'s account',

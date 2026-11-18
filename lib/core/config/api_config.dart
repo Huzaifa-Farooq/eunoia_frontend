@@ -36,6 +36,9 @@ class ApiConfig {
   static const String createMessagePath = '$messagesPrefix/create';
   static const String listMessagesPath = '$messagesPrefix/';
   static const String deleteMessagePath = '$messagesPrefix/delete';
+  static const String messageStatusPath = '$messagesPrefix/status';
+  static const String reportsPath = '/api/v1/reports/';
+  static String reminderStatusPath(int reminderId) => '$remindersPrefix/$reminderId/status';
 
   static const String timelinePrefix = '/api/v1/timeline';
   static const String timelineMemoriesPath = '$timelinePrefix/memories';

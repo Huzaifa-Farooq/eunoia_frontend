@@ -3,7 +3,10 @@ import 'package:just_audio/just_audio.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
+import '../../../../core/utils/item_status.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/status_chip.dart';
+import '../../../care/care_service.dart';
 import '../../../auth/auth_service.dart';
 import '../../../chat/data/audio_cache_service.dart';
 import '../../timeline_service.dart';
@@ -298,6 +301,11 @@ class _TimelineScreenState extends State<TimelineScreen> {
                           loadingMore: _isLoadingMore,
                           onTap: _onTapMemory,
                           onPlayAudio: _playAudio,
+                          onStatusChange: (m, s) => CareService().updateMemoryStatus(
+                            accessToken: widget.tokens.accessToken,
+                            messageId: m.id,
+                            status: s,
+                          ),
                           scrollController: _scrollController,
                         ),
                       ),
@@ -404,6 +412,7 @@ class _TimelineList extends StatelessWidget {
     required this.loadingMore,
     required this.onTap,
     required this.onPlayAudio,
+    required this.onStatusChange,
     required this.scrollController,
   });
 
@@ -413,6 +422,7 @@ class _TimelineList extends StatelessWidget {
   final bool loadingMore;
   final void Function(MemoryEntry) onTap;
   final void Function(MemoryEntry) onPlayAudio;
+  final Future<void> Function(MemoryEntry, ItemStatus) onStatusChange;
   final ScrollController scrollController;
 
   @override
@@ -451,6 +461,7 @@ class _TimelineList extends StatelessWidget {
                             isPlaying: playingMemoryId == memory.id,
                             onTap: () => onTap(memory),
                             onPlayAudio: () => onPlayAudio(memory),
+                            onStatusChange: (s) => onStatusChange(memory, s),
                           ),
                         ),
                       )
@@ -522,6 +533,7 @@ class _MemoryCard extends StatelessWidget {
     required this.isPlaying,
     required this.onTap,
     required this.onPlayAudio,
+    required this.onStatusChange,
   });
 
   final MemoryEntry memory;
@@ -529,6 +541,7 @@ class _MemoryCard extends StatelessWidget {
   final bool isPlaying;
   final VoidCallback onTap;
   final VoidCallback onPlayAudio;
+  final Future<void> Function(ItemStatus) onStatusChange;
 
   @override
   Widget build(BuildContext context) {
@@ -581,10 +594,20 @@ class _MemoryCard extends StatelessWidget {
             overflow: isExpanded ? null : TextOverflow.ellipsis,
             style: AppText.text(14.5, height: 1.45),
           ),
-          if (memory.tags.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 6, children: memory.tags.map(CategoryTag.new).toList()),
-          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ProgressStatusChip(
+                key: ValueKey('memory-status-${memory.id}'),
+                status: memory.status,
+                onChange: onStatusChange,
+              ),
+              ...memory.tags.map(CategoryTag.new),
+            ],
+          ),
           if (isExpanded) ...[
             const SizedBox(height: 12),
             const Divider(height: 1, color: BrandColors.grey),

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
+import '../../../../core/utils/format.dart';
+import '../../../../core/utils/item_status.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/status_chip.dart';
 import '../../domain/chat_message.dart';
 
 class MessageBubble extends StatelessWidget {
@@ -13,6 +16,7 @@ class MessageBubble extends StatelessWidget {
     this.onPlayAudio,
     this.onTap,
     this.onLongPress,
+    this.onStatusChange,
   });
 
   final ChatMessage message;
@@ -20,6 +24,9 @@ class MessageBubble extends StatelessWidget {
   final Function(int)? onPlayAudio;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// Saves a memory's new status (by message id).
+  final Future<void> Function(int messageId, ItemStatus status)? onStatusChange;
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +90,23 @@ class MessageBubble extends StatelessWidget {
                   children: labels.map((l) => CategoryTag(l, background: BrandColors.surface)).toList(),
                 ),
               ],
+              if (message.isMemory) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (message.isPastEvent) const _PastEventTag(),
+                    ProgressStatusChip(
+                      key: ValueKey('chat-status-${message.id}'),
+                      status: message.status,
+                      onChange: (s) async => onStatusChange?.call(message.id, s),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 6),
               Text(_meta(message.createdAt), style: AppText.muted(10.5)),
             ],
@@ -139,6 +163,10 @@ class MessageBubble extends StatelessWidget {
                             const _AgentLabel(),
                             const SizedBox(height: 5),
                             Text(message.content, style: AppText.text(15, height: 1.5)),
+                            if (message.referencedMemories.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              ...message.referencedMemories.take(5).map((m) => _MemoryStatusLine(memory: m)),
+                            ],
                             if (sources > 0) ...[
                               const SizedBox(height: 10),
                               Container(
@@ -178,6 +206,70 @@ class MessageBubble extends StatelessWidget {
     final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
     final minute = dt.minute.toString().padLeft(2, '0');
     return '$hour:$minute ${dt.hour >= 12 ? 'PM' : 'AM'}';
+  }
+}
+
+/// One line under an answer: the memory and whether it's completed.
+class _MemoryStatusLine extends StatelessWidget {
+  const _MemoryStatusLine({required this.memory});
+
+  final ReferencedMemory memory;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = statusLook(memory.status);
+    final date = memory.eventDate;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(look.icon, size: 14, color: look.color),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: memory.content, style: AppText.text(12.5, color: BrandColors.textMuted, height: 1.35)),
+                  TextSpan(
+                    text: '  ·  ${memory.status.label}',
+                    style: AppText.text(12, weight: FontWeight.w800, color: look.color),
+                  ),
+                  if (memory.isPastEvent && date != null)
+                    TextSpan(text: '  ·  past event, ${formatShortDate(date)}', style: AppText.muted(11.5)),
+                ],
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Small "Past event" tag on a memory whose date has gone by.
+class _PastEventTag extends StatelessWidget {
+  const _PastEventTag();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: BrandColors.surface, borderRadius: BorderRadius.circular(999)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.history_rounded, size: 12, color: BrandColors.textMuted),
+          const SizedBox(width: 4),
+          Text('Past event', style: AppText.text(11, weight: FontWeight.w700, color: BrandColors.textMuted)),
+        ],
+      ),
+    );
   }
 }
 

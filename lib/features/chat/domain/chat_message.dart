@@ -1,4 +1,30 @@
+import '../../../core/utils/item_status.dart';
 import '../../../core/utils/server_time.dart';
+
+/// A memory used in an answer, with its status at the time of the answer.
+class ReferencedMemory {
+  const ReferencedMemory({
+    required this.id,
+    required this.content,
+    required this.status,
+    this.eventDate,
+    this.isPastEvent = false,
+  });
+
+  final int id;
+  final String content;
+  final ItemStatus status;
+  final DateTime? eventDate;
+  final bool isPastEvent;
+
+  factory ReferencedMemory.fromJson(Map<String, dynamic> json) => ReferencedMemory(
+        id: json['id'] as int,
+        content: (json['content'] as String?) ?? '',
+        status: ItemStatus.parse(json['status'] as String?),
+        eventDate: DateTime.tryParse((json['event_date'] as String?) ?? ''),
+        isPastEvent: (json['is_past_event'] as bool?) ?? false,
+      );
+}
 
 class ChatMessage {
   const ChatMessage({
@@ -14,6 +40,10 @@ class ChatMessage {
     this.actionDateEnd,
     this.actionDateSource,
     this.referencedUserMessageIds,
+    this.status = ItemStatus.notStarted,
+    this.intent,
+    this.isPastEvent = false,
+    this.referencedMemories = const [],
   });
 
   final int id;
@@ -28,6 +58,14 @@ class ChatMessage {
   final DateTime? actionDateEnd;
   final String? actionDateSource;
   final List<int>? referencedUserMessageIds;
+  final ItemStatus status;
+
+  /// "memorize", "recall" or "summarize" for user messages.
+  final String? intent;
+  final bool isPastEvent;
+  final List<ReferencedMemory> referencedMemories;
+
+  bool get isMemory => isUser && intent == 'memorize';
 
   bool get isUser => authorType == 'user';
   bool get isAudio => (messageType ?? '').toLowerCase() == 'audio' && audioFileId != null;
@@ -47,6 +85,12 @@ class ChatMessage {
       actionDateSource: json['action_date_source'] as String?,
       referencedUserMessageIds: (json['referenced_user_message_ids'] as List<dynamic>?)
           ?.map((item) => item as int)
+          .toList(),
+      status: ItemStatus.parse(json['status'] as String?),
+      intent: json['intent'] as String?,
+      isPastEvent: (json['is_past_event'] as bool?) ?? false,
+      referencedMemories: ((json['referenced_memories'] as List<dynamic>?) ?? const [])
+          .map((e) => ReferencedMemory.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }
