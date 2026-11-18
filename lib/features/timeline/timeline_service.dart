@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/config/api_config.dart';
 import '../../core/utils/server_time.dart';
+import '../../core/utils/item_status.dart';
 
 
 class UpcomingEvent {
@@ -14,6 +15,7 @@ class UpcomingEvent {
     required this.end,
     required this.isRange,
     required this.isAudio,
+    this.status = ItemStatus.notStarted,
   });
 
   final int id;
@@ -22,6 +24,7 @@ class UpcomingEvent {
   final DateTime? end;
   final bool isRange;
   final bool isAudio;
+  final ItemStatus status;
 
   factory UpcomingEvent.fromJson(Map<String, dynamic> json) {
     return UpcomingEvent(
@@ -32,6 +35,7 @@ class UpcomingEvent {
       end: DateTime.tryParse((json['event_end'] as String?) ?? ''),
       isRange: (json['is_range'] as bool?) ?? false,
       isAudio: (json['is_audio'] as bool?) ?? false,
+      status: ItemStatus.parse(json['status'] as String?),
     );
   }
 }
@@ -45,6 +49,7 @@ class MemoryEntry {
 		required this.tags,
 		required this.isAudio,
 		this.addedByUserId,
+		this.status = ItemStatus.notStarted,
 	});
 
 	final int id;
@@ -55,6 +60,7 @@ class MemoryEntry {
 
 	/// Set when a caretaker saved this memory for the patient.
 	final int? addedByUserId;
+	final ItemStatus status;
 
 	factory MemoryEntry.fromJson(Map<String, dynamic> json) {
 		final rawTags = json['tags'];
@@ -73,6 +79,7 @@ class MemoryEntry {
 			tags: parsedTags.isEmpty ? const ['Other'] : parsedTags,
 			isAudio: (json['is_audio'] as bool?) ?? false,
 			addedByUserId: json['added_by_user_id'] as int?,
+			status: ItemStatus.parse(json['status'] as String?),
 		);
 	}
 }

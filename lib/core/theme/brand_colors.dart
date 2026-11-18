@@ -32,6 +32,19 @@ class BrandColors {
   static const warning = Color(0xFFB86E00);
   static const warningSoft = Color(0xFFFEF3E0);
 
+  // ── Progress status (memories, events, reminders) ─────────────────────────
+  static const statusCompleted = success;
+  static const statusCompletedSoft = successSoft;
+  static const statusInProgress = warning;
+  static const statusInProgressSoft = warningSoft;
+  static const statusNotStarted = textMuted;
+  static const statusNotStartedSoft = catOtherSoft;
+  static const statusMissed = danger;
+  static const statusMissedSoft = dangerSoft;
+  static const statusPending = blue;
+  static const statusPendingSoft = blueSoft;
+  static const reportBarTrack = skeleton;
+
   // ── Chat ───────────────────────────────────────────────────────────────────
   static const chatBackground = Color(0xFFF5F8FF);
   static const chatUserBubble = blueSoft;

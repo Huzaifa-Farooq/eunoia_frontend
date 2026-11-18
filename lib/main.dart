@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:eunoia/features/timeline/presentation/screens/timeline_screen.dart';
+import 'package:eunoia/features/reports/reports_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -284,6 +285,7 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
         tokens: widget.tokens,
         conversationId: widget.conversationId,
       ),
+      ReportsScreen(tokens: widget.tokens),
       SettingsScreen(
         tokens: widget.tokens,
         onLogout: widget.onLogout,
@@ -316,6 +318,7 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
                   (icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Home'),
                   (icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: 'Chat'),
                   (icon: Icons.timeline_rounded, activeIcon: Icons.timeline_rounded, label: 'Timeline'),
+                  (icon: Icons.insights_outlined, activeIcon: Icons.insights_rounded, label: 'Reports'),
                   (icon: Icons.settings_outlined, activeIcon: Icons.settings_rounded, label: 'Settings'),
                 ],
               ),

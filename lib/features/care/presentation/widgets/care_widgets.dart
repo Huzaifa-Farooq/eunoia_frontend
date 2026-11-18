@@ -6,6 +6,8 @@ import '../../../../core/utils/format.dart';
 import '../../../../core/widgets/aurora.dart';
 import '../../../timeline/timeline_service.dart';
 import '../../domain/care_models.dart';
+import '../../../../core/utils/item_status.dart';
+import '../../../../core/widgets/status_chip.dart';
 
 /// Round initial avatar. Pink for people you care for, blue gradient for you.
 class PersonAvatar extends StatelessWidget {
@@ -131,10 +133,11 @@ class OccurrenceRow extends StatelessWidget {
 
 /// A memory card in the caretaker's view, marking ones they added.
 class PatientMemoryCard extends StatelessWidget {
-  const PatientMemoryCard({super.key, required this.memory, this.myUserId});
+  const PatientMemoryCard({super.key, required this.memory, this.myUserId, this.onStatusChange});
 
   final MemoryEntry memory;
   final int? myUserId;
+  final Future<void> Function(ItemStatus status)? onStatusChange;
 
   @override
   Widget build(BuildContext context) {
@@ -173,6 +176,12 @@ class PatientMemoryCard extends StatelessWidget {
                   ),
                 ),
               ...memory.tags.map(CategoryTag.new),
+              if (onStatusChange != null)
+                ProgressStatusChip(
+                  key: ValueKey('memory-status-${memory.id}'),
+                  status: memory.status,
+                  onChange: onStatusChange!,
+                ),
             ],
           ),
         ],
