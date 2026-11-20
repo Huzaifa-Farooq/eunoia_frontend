@@ -4,6 +4,7 @@ import 'package:eunoia/features/timeline/presentation/screens/timeline_screen.da
 import 'package:eunoia/features/reports/reports_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/settings/app_preferences.dart';
 import 'core/theme/app_theme.dart';
@@ -12,9 +13,12 @@ import 'core/widgets/aurora.dart';
 import 'features/auth/auth_service.dart';
 import 'features/auth/presentation/screens/auth_screen.dart';
 import 'features/care/care_service.dart';
+import 'features/care/presentation/widgets/reminder_dialog.dart';
 import 'features/care/presentation/screens/add_patient_screen.dart';
 import 'features/care/presentation/screens/patient_shell.dart';
 import 'features/care/presentation/widgets/account_switcher.dart';
+import 'features/chat/chat_service.dart' show isNetworkError;
+import 'features/chat/data/message_queue.dart';
 import 'features/chat/presentation/screens/chat_screen.dart';
 import 'features/home/presentation/home_screen.dart';
 import 'features/notifications/notification_service.dart';
@@ -57,6 +61,11 @@ class _MyAppState extends State<MyApp> {
     _restoreRememberedSession();
   }
 
+  static const String _prefConversationId = 'last_conversation_id';
+  /// Only when reopening the app: a server this slow is treated as offline (messages get queued).
+  /// Signing in has no limit: creating a new account's conversation can take a while.
+  static const Duration _startupTimeout = Duration(seconds: 20);
+
   Future<void> _restoreRememberedSession() async {
     AuthTokens? restored = await _authService.loadRememberedSession();
     if (!mounted) return;
@@ -64,8 +73,19 @@ class _MyAppState extends State<MyApp> {
     try {
       if (restored != null) {
         try {
-          await _ensureConversation(restored);
-        } catch (_) {
+          await _ensureConversation(restored, timeout: _startupTimeout);
+        } catch (e) {
+          // Offline: stay signed in with the last conversation so messages can be queued.
+          if (isNetworkError(e)) {
+            final prefs = await SharedPreferences.getInstance();
+            if (!mounted) return;
+            setState(() {
+              _conversationId = prefs.getInt(_prefConversationId);
+              _tokens = restored;
+              _isRestoringSession = false;
+            });
+            return;
+          }
           // The access token has probably expired: renew it once with the refresh token.
           final refreshed = await _authService.refresh(restored);
           await _authService.saveSession(tokens: refreshed, rememberMe: true);
@@ -84,14 +104,15 @@ class _MyAppState extends State<MyApp> {
     });
   }
 
-  Future<void> _ensureConversation(AuthTokens tokens) async {
+  Future<void> _ensureConversation(AuthTokens tokens, {Duration? timeout}) async {
     if (tokens.accessToken.isEmpty || tokens.refreshToken.isEmpty) {
       return;
     }
 
-    final conversationId = await _timelineService.ensureConversation(
-      accessToken: tokens.accessToken,
-    );
+    final request = _timelineService.ensureConversation(accessToken: tokens.accessToken);
+    final conversationId = await (timeout == null ? request : request.timeout(timeout));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefConversationId, conversationId);
     if (!mounted) return;
     setState(() {
       _conversationId = conversationId;
@@ -121,6 +142,7 @@ class _MyAppState extends State<MyApp> {
   void _onLoggedOut() {
     unawaited(_authService.clearSavedSession());
     UpcomingNotificationService.instance.reset(); // clear scheduled reminders on logout
+    unawaited(MessageQueue.instance.clear()); // unsent messages belong to this user
     setState(() {
       _tokens = null;
       _conversationId = null;
@@ -185,30 +207,102 @@ class LoggedInShell extends StatefulWidget {
 class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserver {
   int _currentIndex = 1;
   StreamSubscription<String>? _tapSub;
+  Timer? _syncTimer;
+  final CareService _careService = CareService();
 
   /// The person you care for whose account is open, or null for your own.
   CareLink? _viewing;
 
-  // switches to the Home tab when a notification is tapped and re-syncs when the app resumes
+  // switches to the Home tab when a notification is tapped (and opens the reminder screen for
+  // a care reminder) and re-syncs when the app resumes
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
 
     final notifications = UpcomingNotificationService.instance;
-    _tapSub = notifications.taps.listen((_) => _openHome());
+    _tapSub = notifications.taps.listen(_onNotificationTap);
+    // send anything written while offline (also after an app restart)
+    MessageQueue.instance.start(widget.tokens);
     // ask for notification permission once, then schedule reminders
     notifications.requestPermissionOnce().whenComplete(
       () => notifications.sync(widget.tokens, conversationId: widget.conversationId),
     );
     notifications.consumeLaunchPayload().then((payload) {
-      if (payload != null && mounted) _openHome();
+      if (payload != null && mounted) {
+        _onNotificationTap(payload);
+      } else if (mounted) {
+        _showRingingReminder();
+      }
     });
+    // Picks up reminders a caretaker added while the app stays open.
+    _syncTimer = Timer.periodic(const Duration(minutes: 15), (_) {
+      notifications.sync(widget.tokens, conversationId: widget.conversationId);
+    });
+  }
+
+  /// A care reminder's notification opens its reminder screen on top of Home.
+  void _onNotificationTap(String payload) {
+    _openHome();
+    final care = UpcomingNotificationService.parseCarePayload(payload);
+    if (care != null) _openCareReminder(care.reminderId, care.scheduledFor);
+  }
+
+  String? _openReminderKey; // the reminder screen that is open now, so it isn't shown twice
+
+  /// The alarm can bring the app up by itself (full-screen over the lock screen); show its screen.
+  Future<void> _showRingingReminder() async {
+    if (_openReminderKey != null) return; // a reminder screen is already open
+    final notifications = UpcomingNotificationService.instance;
+    for (final ringing in await notifications.ringingCareReminders()) {
+      if (!mounted) return;
+      final opened = await _openCareReminder(ringing.reminderId, ringing.day);
+      if (opened) return;
+      // the reminder was deleted after its alarm was set: stop that alarm and try the next one
+      await notifications.cancelCareReminder(ringing.reminderId, ringing.day);
+    }
+  }
+
+  /// Opens the reminder screen for [reminderId] at [scheduledFor]; a date with no time
+  /// (from a ringing alarm's id) matches that reminder's occurrence on that day.
+  /// Returns false if the reminder no longer exists (e.g. deleted by the caretaker).
+  Future<bool> _openCareReminder(int reminderId, DateTime scheduledFor) async {
+    final key = '$reminderId|${scheduledFor.toIso8601String()}';
+    if (_openReminderKey == key) return true;
+    _openReminderKey = key;
+    try {
+      final schedule = await _careService.getSchedule(
+        accessToken: widget.tokens.accessToken,
+        day: scheduledFor,
+      );
+      final dayOnly = scheduledFor.hour == 0 && scheduledFor.minute == 0;
+      final occurrence = schedule
+          .where((o) => o.reminderId == reminderId && (dayOnly || o.scheduledFor == scheduledFor))
+          .firstOrNull;
+      if (occurrence == null || !mounted) return false; // deleted since the alarm was set
+      setState(() {
+        _viewing = null;
+        _currentIndex = 0;
+      });
+      await showCareReminderDialog(context: context, tokens: widget.tokens, occurrence: occurrence);
+      return true;
+    } catch (e) {
+      if (!mounted) return true;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Could not open the reminder: ${e.toString().replaceFirst('Exception: ', '')}')),
+      );
+      return true;
+    } finally {
+      _openReminderKey = null;
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      careReminderChanges.value++; // Home reloads today's reminders
+      _showRingingReminder();
+      MessageQueue.instance.flush();
       UpcomingNotificationService.instance.sync(widget.tokens, conversationId: widget.conversationId);
     }
   }
@@ -254,6 +348,8 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _tapSub?.cancel();
+    _syncTimer?.cancel();
+    MessageQueue.instance.stop();
     super.dispose();
   }
 

@@ -1,4 +1,3 @@
-import '../../../core/utils/item_status.dart';
 import '../../../core/utils/server_time.dart';
 import '../../timeline/timeline_service.dart';
 
@@ -26,6 +25,7 @@ class ReminderOccurrence {
     required this.hasVoice,
     required this.createdByName,
     required this.respondedAt,
+    this.snoozedUntil,
   });
 
   final int reminderId;
@@ -40,6 +40,32 @@ class ReminderOccurrence {
   final String? createdByName;
   final DateTime? respondedAt;
 
+  /// When a snoozed reminder rings again (wall-clock, like [scheduledFor]).
+  final DateTime? snoozedUntil;
+
+  bool get isDone => status == OccurrenceStatus.done;
+
+  /// Done-ness belongs to this day only; tomorrow's occurrence starts fresh.
+  /// A missed one can still be marked done.
+  bool get canMarkDone => requiresConfirmation && !isDone;
+
+  bool get canSnooze => requiresConfirmation && (status == OccurrenceStatus.due || status == OccurrenceStatus.snoozed);
+
+  ReminderOccurrence copyWith({OccurrenceStatus? status, DateTime? respondedAt}) {
+    return ReminderOccurrence(
+      reminderId: reminderId,
+      title: title,
+      details: details,
+      scheduledFor: scheduledFor,
+      status: status ?? this.status,
+      requiresConfirmation: requiresConfirmation,
+      hasVoice: hasVoice,
+      createdByName: createdByName,
+      respondedAt: respondedAt ?? this.respondedAt,
+      snoozedUntil: snoozedUntil,
+    );
+  }
+
   factory ReminderOccurrence.fromJson(Map<String, dynamic> json) {
     return ReminderOccurrence(
       reminderId: json['reminder_id'] as int,
@@ -51,6 +77,7 @@ class ReminderOccurrence {
       hasVoice: (json['has_voice'] as bool?) ?? false,
       createdByName: json['created_by_name'] as String?,
       respondedAt: DateTime.tryParse((json['responded_at'] as String?) ?? ''),
+      snoozedUntil: DateTime.tryParse((json['snoozed_until'] as String?) ?? ''),
     );
   }
 }
@@ -68,7 +95,6 @@ class CareReminder {
     required this.requiresConfirmation,
     required this.alertIfMissed,
     required this.alertAfterMinutes,
-    this.status = ItemStatus.notStarted,
   });
 
   final int id;
@@ -83,7 +109,6 @@ class CareReminder {
   final bool requiresConfirmation;
   final bool alertIfMissed;
   final int alertAfterMinutes;
-  final ItemStatus status;
 
   factory CareReminder.fromJson(Map<String, dynamic> json) {
     final parts = (json['time_of_day'] as String).split(':');
@@ -98,7 +123,6 @@ class CareReminder {
       requiresConfirmation: (json['requires_confirmation'] as bool?) ?? true,
       alertIfMissed: (json['alert_if_missed'] as bool?) ?? true,
       alertAfterMinutes: (json['alert_after_minutes'] as int?) ?? 30,
-      status: ItemStatus.parse(json['status'] as String?),
     );
   }
 }

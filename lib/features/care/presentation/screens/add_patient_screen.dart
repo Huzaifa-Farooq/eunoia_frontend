@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../auth/presentation/verify_code_sheet.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
@@ -87,7 +88,7 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
     }
     setState(() => _busy = true);
     try {
-      final (link, code) = await _careService.createPatient(
+      final result = await _careService.createPatient(
         accessToken: token,
         name: name,
         email: email,
@@ -95,6 +96,23 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
         relationshipType: _relationship,
       );
       if (!mounted) return;
+      var created = result.challenge == null ? (result.link!, result.joinCode!) : null;
+      if (result.challenge != null) {
+        // A code went to the patient's email; the account is made once it's entered.
+        created = await showVerifyCodeSheet<(CareLink, LinkCode)>(
+          context: context,
+          challenge: result.challenge!,
+          title: "Confirm $name's email",
+          onVerify: (verificationToken, code) => _careService.verifyPatient(
+            accessToken: token,
+            verificationToken: verificationToken,
+            code: code,
+          ),
+          onResend: AuthService().resendCode,
+        );
+        if (created == null || !mounted) return;
+      }
+      final (link, code) = created!;
       FocusScope.of(context).unfocus();
       setState(() {
         _created = link;

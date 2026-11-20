@@ -11,6 +11,7 @@ import '../../../../core/widgets/aurora.dart';
 import '../../../auth/auth_service.dart';
 import '../../chat_service.dart';
 import '../../data/audio_cache_service.dart';
+import '../../data/message_queue.dart';
 import '../../domain/chat_message.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/pending_message_bubble.dart';
@@ -62,6 +63,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Duration _recordElapsed = Duration.zero;
   late AudioPlayer _audioPlayer;
   final ScrollController _scrollController = ScrollController();
+  final MessageQueue _queue = MessageQueue.instance;
+  StreamSubscription<void>? _queueSentSub;
 
   @override
   void initState() {
@@ -80,10 +83,31 @@ class _ChatScreenState extends State<ChatScreen> {
     _conversationId = widget.conversationId;
     _bootstrapChat();
     _audioCacheService.initialize();
+    _queue.items.addListener(_onQueueChanged);
+    _queue.lastError.addListener(_onQueueError);
+    _queueSentSub = _queue.onSent.listen((_) {
+      if (mounted) _refreshMessages();
+    });
   }
+
+  void _onQueueChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onQueueError() {
+    final message = _queue.lastError.value;
+    if (message != null && mounted) setState(() => _error = message);
+  }
+
+  /// Messages waiting in the offline queue for this conversation, oldest first.
+  List<QueuedMessage> get _queued =>
+      _queue.items.value.where((m) => m.conversationId == _conversationId).toList();
 
   @override
   void dispose() {
+    _queue.items.removeListener(_onQueueChanged);
+    _queue.lastError.removeListener(_onQueueError);
+    _queueSentSub?.cancel();
     _recordTicker?.cancel();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -106,7 +130,7 @@ class _ChatScreenState extends State<ChatScreen> {
       await _loadMessages(reset: true);
     } catch (e) {
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = _describeLoadError(e);
       });
     } finally {
       if (mounted) {
@@ -164,7 +188,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString().replaceFirst('Exception: ', '');
+          _error = _describeLoadError(e);
         });
       }
     } finally {
@@ -176,6 +200,10 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
   }
+
+  String _describeLoadError(Object e) => isNetworkError(e)
+      ? "Can't reach the server right now. New messages will be sent when you're back online."
+      : e.toString().replaceFirst('Exception: ', '');
 
   Future<void> _refreshMessages() async {
     await _loadMessages(reset: true);
@@ -406,6 +434,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
     try {
       _messageController.clear();
+      // Keep the order: while older messages are still queued, this one waits behind them.
+      if (!_queue.isEmpty) {
+        await _queue.addText(conversationId: _conversationId!, operation: _selectedOperation, text: text);
+        unawaited(_queue.flush());
+        return;
+      }
       await _chatService.sendTextMessage(
         accessToken: widget.tokens.accessToken,
         conversationId: _conversationId!,
@@ -413,6 +447,8 @@ class _ChatScreenState extends State<ChatScreen> {
         operation: _selectedOperation,
       );
       await _refreshMessages();
+    } on OfflineException {
+      await _queue.addText(conversationId: _conversationId!, operation: _selectedOperation, text: text);
     } catch (e) {
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -535,12 +571,22 @@ class _ChatScreenState extends State<ChatScreen> {
         throw Exception('Recording failed. No audio file was produced.');
       }
 
-      await _chatService.sendVoiceMessage(
-        accessToken: widget.tokens.accessToken,
-        conversationId: _conversationId!,
-        audioFilePath: recordedFilePath,
-        operation: _selectedOperation,
-      );
+      if (!_queue.isEmpty) {
+        await _queue.addVoice(conversationId: _conversationId!, operation: _selectedOperation, audioPath: recordedFilePath);
+        unawaited(_queue.flush());
+        return;
+      }
+      try {
+        await _chatService.sendVoiceMessage(
+          accessToken: widget.tokens.accessToken,
+          conversationId: _conversationId!,
+          audioFilePath: recordedFilePath,
+          operation: _selectedOperation,
+        );
+      } on OfflineException {
+        await _queue.addVoice(conversationId: _conversationId!, operation: _selectedOperation, audioPath: recordedFilePath);
+        return;
+      }
       await _refreshMessages();
     } catch (e) {
       setState(() {
@@ -717,7 +763,7 @@ class _ChatScreenState extends State<ChatScreen> {
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : (_messages.isEmpty && !_isWaitingForResponse && _pendingTextMessage == null)
+                : (_messages.isEmpty && !_isWaitingForResponse && _pendingTextMessage == null && _queued.isEmpty)
                     ? EmptyState(
                         icon: Icons.auto_awesome_rounded,
                         title: 'Start your first memory',
@@ -742,7 +788,8 @@ class _ChatScreenState extends State<ChatScreen> {
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                         itemCount: _buildFeedItems().length +
                             (_isWaitingForResponse ? 1 : 0) +
-                            (_pendingTextMessage != null ? 1 : 0),
+                            (_pendingTextMessage != null ? 1 : 0) +
+                            _queued.length,
                         itemBuilder: (context, index) {
                           var injectedItems = 0;
 
@@ -759,6 +806,18 @@ class _ChatScreenState extends State<ChatScreen> {
                             }
                             injectedItems += 1;
                           }
+
+                          final queued = _queued;
+                          if (index < injectedItems + queued.length) {
+                            // reversed list: newest queued message sits at the bottom
+                            final item = queued[queued.length - 1 - (index - injectedItems)];
+                            return PendingMessageBubble(
+                              text: item.isVoice ? 'Voice message' : (item.text ?? ''),
+                              isVoice: item.isVoice,
+                              queued: true,
+                            );
+                          }
+                          injectedItems += queued.length;
 
                           final feedItems = _buildFeedItems();
                           final feedItem = feedItems[index - injectedItems];
@@ -784,9 +843,37 @@ class _ChatScreenState extends State<ChatScreen> {
                         },
                       ),
           ),
+          if (_queued.isNotEmpty) _buildQueueBanner(),
           Padding(
             padding: EdgeInsets.fromLTRB(14, 4, 14, keyboardOpen ? 10 : navClearance(context)),
             child: _buildComposer(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// "You're offline · 2 messages will be sent when you're back online  [Send now]"
+  Widget _buildQueueBanner() {
+    final count = _queued.length;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+      decoration: BoxDecoration(color: BrandColors.warningSoft, borderRadius: BorderRadius.circular(14)),
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off_rounded, size: 18, color: BrandColors.warning),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              "You're offline · $count ${count == 1 ? 'message' : 'messages'} will be sent when you're back online",
+              style: AppText.text(12.5, weight: FontWeight.w700, color: BrandColors.warning),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _queue.flush(),
+            style: TextButton.styleFrom(foregroundColor: BrandColors.warning, visualDensity: VisualDensity.compact),
+            child: Text('Send now', style: AppText.text(12.5, weight: FontWeight.w800, color: BrandColors.warning)),
           ),
         ],
       ),

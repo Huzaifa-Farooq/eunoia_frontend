@@ -44,6 +44,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int? _patientCount;
   int? _caretakerCount;
   bool _isLoading = true;
+  bool _savingReports = false;
+  bool _sendingTest = false;
   String? _error;
 
   @override
@@ -99,6 +101,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() => _profile = updated);
       widget.onNameChanged(updated.name);
       _showSnack('Name updated');
+    }
+  }
+
+  Future<void> _setReportEmails({bool? daily, bool? weekly}) async {
+    setState(() => _savingReports = true);
+    try {
+      final updated = await _settingsService.updateReportEmails(
+        accessToken: widget.tokens.accessToken,
+        daily: daily,
+        weekly: weekly,
+      );
+      if (!mounted) return;
+      setState(() => _profile = updated);
+      final on = (daily ?? weekly)!;
+      _showSnack('${daily != null ? 'Daily' : 'Weekly'} report email turned ${on ? 'on' : 'off'}');
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _savingReports = false);
+    }
+  }
+
+  Future<void> _sendTestReport() async {
+    setState(() => _sendingTest = true);
+    try {
+      final email = await _settingsService.sendTestReport(accessToken: widget.tokens.accessToken);
+      if (mounted) _showSnack('Report sent to $email');
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _sendingTest = false);
     }
   }
 
@@ -234,6 +267,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: DailyReminderCard(tokens: widget.tokens),
             ),
+
+            // ── Email reports (caretakers) ──────────────────────────────
+            if (profile != null && !profile.isPatient) ...[
+              const SettingsSectionTitle('Email reports'),
+              SettingsGroup(
+                children: [
+                  SettingsTile(
+                    icon: Icons.today_rounded,
+                    iconColor: BrandColors.success,
+                    iconBg: BrandColors.successSoft,
+                    title: 'Daily report',
+                    subtitle: 'Every night at 12:00 AM · reminders and their status, as Excel',
+                    trailing: Switch(
+                      value: profile.emailDailyReport,
+                      activeThumbColor: BrandColors.onAccent,
+                      activeTrackColor: BrandColors.blue,
+                      onChanged: _savingReports ? null : (v) => _setReportEmails(daily: v),
+                    ),
+                  ),
+                  SettingsTile(
+                    icon: Icons.date_range_rounded,
+                    iconColor: BrandColors.catStudy,
+                    iconBg: BrandColors.catStudySoft,
+                    title: 'Weekly report',
+                    subtitle: 'Mondays at 12:00 AM · the week before',
+                    trailing: Switch(
+                      value: profile.emailWeeklyReport,
+                      activeThumbColor: BrandColors.onAccent,
+                      activeTrackColor: BrandColors.blue,
+                      onChanged: _savingReports ? null : (v) => _setReportEmails(weekly: v),
+                    ),
+                  ),
+                  SettingsTile(
+                    icon: Icons.outgoing_mail,
+                    iconColor: BrandColors.blue,
+                    iconBg: BrandColors.blueSoft,
+                    title: _sendingTest ? 'Sending…' : 'Send a report now',
+                    subtitle: (_patientCount ?? 0) == 0
+                        ? 'Add someone you care for to get reports'
+                        : 'Yesterday\'s report to ${profile.email}',
+                    onTap: _sendingTest || (_patientCount ?? 0) == 0 ? null : _sendTestReport,
+                  ),
+                ],
+              ),
+            ],
 
             // ── Display ─────────────────────────────────────────────────
             const SettingsSectionTitle('Display'),

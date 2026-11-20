@@ -1,14 +1,65 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import '../../core/config/api_config.dart';
 import 'domain/chat_message.dart';
+
+/// The server could not be reached (no internet, server down, wrong Wi-Fi).
+/// Messages that fail like this are queued and sent later.
+class OfflineException implements Exception {
+  const OfflineException();
+
+  @override
+  String toString() => "Exception: You're offline. Your message will be sent when you're back online.";
+}
+
+/// The server answered but refused the request.
+class ChatRequestException implements Exception {
+  const ChatRequestException(this.message, this.statusCode);
+
+  final String message;
+  final int statusCode;
+
+  /// Retrying won't help (bad input). 401/408/429 and 5xx may work later.
+  bool get isPermanent =>
+      statusCode >= 400 && statusCode < 500 && statusCode != 401 && statusCode != 408 && statusCode != 429;
+
+  @override
+  String toString() => 'Exception: $message';
+}
+
+/// True for errors that mean "can't reach the server".
+bool isNetworkError(Object e) =>
+    e is OfflineException || e is SocketException || e is http.ClientException || e is TimeoutException;
 
 class ChatService {
   ChatService({http.Client? client}) : _client = client ?? http.Client();
 
   final http.Client _client;
+
+  // Gives up connecting after a few seconds, so an unreachable server is noticed quickly.
+  // Only the connection is timed: a slow answer (e.g. a long recall) is still waited for.
+  static final http.Client _sendClient = IOClient(
+    HttpClient()..connectionTimeout = const Duration(seconds: 8),
+  );
+
+  Future<void> _sendMultipart(http.MultipartRequest request) async {
+    final http.StreamedResponse streamed;
+    try {
+      streamed = await _sendClient.send(request);
+    } catch (e) {
+      if (isNetworkError(e)) throw const OfflineException();
+      rethrow;
+    }
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      final response = await http.Response.fromStream(streamed);
+      throw ChatRequestException(_extractErrorMessage(response), response.statusCode);
+    }
+  }
 
   Future<int> createConversation({required String accessToken}) async {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.createConversationPath}');
@@ -63,11 +114,7 @@ class ChatService {
       ..fields['content'] = text
       ..fields['operation'] = operation;
 
-    final streamedResponse = await request.send();
-    if (streamedResponse.statusCode < 200 || streamedResponse.statusCode >= 300) {
-      final response = await http.Response.fromStream(streamedResponse);
-      throw Exception(_extractErrorMessage(response));
-    }
+    await _sendMultipart(request);
   }
 
   Future<void> sendVoiceMessage({
@@ -91,11 +138,7 @@ class ChatService {
       ),
     );
 
-    final streamedResponse = await request.send();
-    if (streamedResponse.statusCode < 200 || streamedResponse.statusCode >= 300) {
-      final response = await http.Response.fromStream(streamedResponse);
-      throw Exception(_extractErrorMessage(response));
-    }
+    await _sendMultipart(request);
   }
 
   Future<void> deleteMessage({

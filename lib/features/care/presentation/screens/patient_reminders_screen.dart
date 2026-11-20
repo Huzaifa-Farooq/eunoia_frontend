@@ -4,7 +4,6 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/utils/format.dart';
 import '../../../../core/widgets/aurora.dart';
-import '../../../../core/widgets/status_chip.dart';
 import '../../../auth/auth_service.dart';
 import '../../care_service.dart';
 import '../../domain/care_models.dart';
@@ -173,16 +172,6 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
                                   if (r.alertIfMissed) 'alert after ${r.alertAfterMinutes} min',
                                 ].join(' · '),
                                 style: AppText.muted(12),
-                              ),
-                              const SizedBox(height: 8),
-                              ProgressStatusChip(
-                                key: ValueKey('reminder-status-${r.id}'),
-                                status: r.status,
-                                onChange: (s) => _careService.updateReminderStatus(
-                                  accessToken: widget.tokens.accessToken,
-                                  reminderId: r.id,
-                                  status: s,
-                                ),
                               ),
                             ],
                           ),

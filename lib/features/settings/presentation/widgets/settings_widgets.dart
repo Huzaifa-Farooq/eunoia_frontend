@@ -57,6 +57,7 @@ class SettingsTile extends StatelessWidget {
     this.titleColor = BrandColors.navy,
     this.showChevron = true,
     this.onTap,
+    this.trailing,
   });
 
   final IconData icon;
@@ -68,6 +69,9 @@ class SettingsTile extends StatelessWidget {
   final Color titleColor;
   final bool showChevron;
   final VoidCallback? onTap;
+
+  /// e.g. a Switch; shown instead of the chevron.
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -97,7 +101,10 @@ class SettingsTile extends StatelessWidget {
               ),
             ),
             if (trailingText != null) Text(trailingText!, style: AppText.muted(13)),
-            if (showChevron) const Icon(Icons.chevron_right_rounded, color: BrandColors.hint),
+            if (trailing != null)
+              trailing!
+            else if (showChevron)
+              const Icon(Icons.chevron_right_rounded, color: BrandColors.hint),
           ],
         ),
       ),

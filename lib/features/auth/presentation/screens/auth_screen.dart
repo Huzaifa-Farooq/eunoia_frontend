@@ -4,6 +4,8 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/widgets/aurora.dart';
 import '../../auth_service.dart';
+import '../../email_code.dart';
+import '../verify_code_sheet.dart';
 
 enum AuthMode { login, signup }
 
@@ -66,24 +68,44 @@ class _AuthScreenState extends State<AuthScreen> {
       final password = _passController.text;
 
       if (_isSignup) {
-        await widget.authService.register(
+        final challenge = await widget.authService.register(
           name: _nameController.text.trim(),
           email: email,
           password: password,
         );
+        if (challenge != null) {
+          await _verifyEmailCode(challenge, 'Confirm your email');
+          return;
+        }
       }
 
-      final tokens = await widget.authService.login(
+      final result = await widget.authService.login(
         email: email,
         password: password,
       );
+      if (result.challenge != null) {
+        await _verifyEmailCode(result.challenge!, 'Check your email');
+        return;
+      }
 
-      await widget.onLoggedIn(tokens, _rememberMe);
+      await widget.onLoggedIn(result.tokens!, _rememberMe);
     } catch (e) {
       setState(() => _errorMsg = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// Sign up / login step 2: the code the server emailed. Signs in once it's right.
+  Future<void> _verifyEmailCode(CodeChallenge challenge, String title) async {
+    final tokens = await showVerifyCodeSheet<AuthTokens>(
+      context: context,
+      challenge: challenge,
+      title: title,
+      onVerify: (token, code) => widget.authService.verifyCode(verificationToken: token, code: code),
+      onResend: widget.authService.resendCode,
+    );
+    if (tokens != null) await widget.onLoggedIn(tokens, _rememberMe);
   }
 
   Future<void> _joinWithCode() async {

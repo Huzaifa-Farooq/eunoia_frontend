@@ -7,8 +7,9 @@ import '../../chat/data/audio_cache_service.dart';
 import '../../chat/domain/chat_message.dart';
 import '../../care/care_service.dart';
 import '../../care/domain/care_models.dart';
+import '../../care/presentation/widgets/care_widgets.dart';
+import '../../care/presentation/widgets/reminder_dialog.dart';
 import '../../../core/utils/format.dart';
-import '../../../core/utils/item_status.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/brand_colors.dart';
 import '../../../core/widgets/aurora.dart';
@@ -35,7 +36,8 @@ class _HomeScreenState extends State<HomeScreen> {
   int? _playingAudioMessageId;
   String? _error;
   List<ChatMessage> _upcomingTasks = const [];
-  List<CareReminder> _reminders = const [];
+  /// Today's care reminders, each with today's status only.
+  List<ReminderOccurrence> _reminders = const [];
 
   @override
   void initState() {
@@ -55,10 +57,12 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     _loadUpcomingTasks();
     _audioCacheService.initialize();
+    careReminderChanges.addListener(_loadReminders);
   }
 
   @override
   void dispose() {
+    careReminderChanges.removeListener(_loadReminders);
     _audioPlayer.dispose();
     super.dispose();
   }
@@ -116,7 +120,9 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString().replaceFirst('Exception: ', '');
+          _error = isNetworkError(e)
+              ? "Can't reach the server right now. Pull down to try again."
+              : e.toString().replaceFirst('Exception: ', '');
         });
       }
     } finally {
@@ -128,19 +134,33 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Active repeating reminders; a failure here shouldn't hide the rest of home.
+  /// Today's reminders with today's status; a failure here shouldn't hide the rest of home.
   Future<void> _loadReminders() async {
     try {
-      final reminders = await _careService.listReminders(
+      final today = await _careService.getSchedule(
         accessToken: widget.tokens.accessToken,
       );
-      reminders.sort(
-        (a, b) => (a.hour * 60 + a.minute).compareTo(b.hour * 60 + b.minute),
-      );
-      if (mounted) setState(() => _reminders = reminders);
+      today.sort((a, b) => a.scheduledFor.compareTo(b.scheduledFor));
+      if (mounted) setState(() => _reminders = today);
     } catch (_) {
       // keep whatever was shown before
     }
+  }
+
+  /// Reminders are confirmed from the reminder screen, never changed in place.
+  Future<void> _openReminder(ReminderOccurrence occurrence) async {
+    final updated = await showCareReminderDialog(
+      context: context,
+      tokens: widget.tokens,
+      occurrence: occurrence,
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      _reminders = [
+        for (final r in _reminders)
+          r.reminderId == updated.reminderId && r.scheduledFor == updated.scheduledFor ? updated : r,
+      ];
+    });
   }
 
   Future<void> _playTaskAudio(ChatMessage task) async {
@@ -447,17 +467,15 @@ class _HomeScreenState extends State<HomeScreen> {
               }),
             if (!_isLoading && _reminders.isNotEmpty) ...[
               _SectionTitle(
-                title: 'Reminders',
-                trailing: '${_reminders.length} active',
+                title: "Today's reminders",
+                trailing:
+                    '${_reminders.where((r) => r.isDone).length} of ${_reminders.length} done',
               ),
               ..._reminders.map(
                 (r) => _ReminderCard(
-                  reminder: r,
-                  onStatusChange: (s) => _careService.updateReminderStatus(
-                    accessToken: widget.tokens.accessToken,
-                    reminderId: r.id,
-                    status: s,
-                  ),
+                  key: ValueKey('reminder-${r.reminderId}-${r.scheduledFor.toIso8601String()}'),
+                  occurrence: r,
+                  onTap: () => _openReminder(r),
                 ),
               ),
             ],
@@ -468,27 +486,44 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// One active repeating reminder: time, title and which days it repeats.
+/// One of today's reminders: time, title and today's status. Tap to open the reminder screen.
 class _ReminderCard extends StatelessWidget {
-  const _ReminderCard({required this.reminder, required this.onStatusChange});
+  const _ReminderCard({super.key, required this.occurrence, required this.onTap});
 
-  final CareReminder reminder;
-  final Future<void> Function(ItemStatus) onStatusChange;
+  final ReminderOccurrence occurrence;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final r = reminder;
+    final r = occurrence;
+    final at = r.scheduledFor;
+    final (color, soft) = switch (r.status) {
+      OccurrenceStatus.done => (BrandColors.success, BrandColors.successSoft),
+      OccurrenceStatus.missed => (BrandColors.danger, BrandColors.dangerSoft),
+      OccurrenceStatus.due => (BrandColors.warning, BrandColors.warningSoft),
+      OccurrenceStatus.snoozed => (BrandColors.catStudy, BrandColors.catStudySoft),
+      OccurrenceStatus.upcoming => (BrandColors.blue, BrandColors.blueSoft),
+    };
+    final hint = switch (r.status) {
+      OccurrenceStatus.done when r.respondedAt != null => 'Done at ${formatTime(r.respondedAt!)}',
+      OccurrenceStatus.missed => 'Missed · tap to mark as done',
+      OccurrenceStatus.due => 'Tap to mark as done',
+      OccurrenceStatus.snoozed when r.snoozedUntil != null => 'Snoozed until ${formatTime(r.snoozedUntil!)}',
+      _ => null,
+    };
+
     return AuroraCard(
       margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
       padding: const EdgeInsets.all(12),
       radius: 18,
+      onTap: onTap,
       child: Row(
         children: [
           Container(
             width: 52,
             height: 54,
             decoration: BoxDecoration(
-              color: BrandColors.blueSoft,
+              color: soft,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
@@ -496,17 +531,13 @@ class _ReminderCard extends StatelessWidget {
               children: [
                 FittedBox(
                   child: Text(
-                    formatClock(r.hour, r.minute).split(' ').first,
-                    style: AppText.heading(16, color: BrandColors.blue),
+                    formatClock(at.hour, at.minute).split(' ').first,
+                    style: AppText.heading(16, color: color),
                   ),
                 ),
                 Text(
-                  r.hour >= 12 ? 'PM' : 'AM',
-                  style: AppText.text(
-                    10.5,
-                    weight: FontWeight.w800,
-                    color: BrandColors.blue,
-                  ),
+                  at.hour >= 12 ? 'PM' : 'AM',
+                  style: AppText.text(10.5, weight: FontWeight.w800, color: color),
                 ),
               ],
             ),
@@ -529,33 +560,15 @@ class _ReminderCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: AppText.muted(12.5),
                   ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.repeat_rounded,
-                      size: 13,
-                      color: BrandColors.textMuted,
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        formatRepeatDays(r.repeatDays),
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.muted(12),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ProgressStatusChip(
-                  key: ValueKey('reminder-status-${r.id}'),
-                  status: r.status,
-                  onChange: onStatusChange,
-                ),
+                if (hint != null) ...[
+                  const SizedBox(height: 4),
+                  Text(hint, style: AppText.text(12, weight: FontWeight.w700, color: color)),
+                ],
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          StatusChip(r.status),
         ],
       ),
     );

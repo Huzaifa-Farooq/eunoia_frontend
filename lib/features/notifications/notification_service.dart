@@ -9,6 +9,8 @@ import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../auth/auth_service.dart';
+import '../care/care_service.dart';
+import '../care/domain/care_models.dart';
 import '../timeline/timeline_service.dart';
 import 'event_time.dart';
 
@@ -19,6 +21,8 @@ class _PlannedNotification {
     required this.title,
     required this.body,
     required this.isReminder,
+    this.isCare = false,
+    this.payload = UpcomingNotificationService.upcomingPayload,
   });
 
   final int id;
@@ -26,10 +30,12 @@ class _PlannedNotification {
   final String title;
   final String body;
   final bool isReminder; // true = "1 hour before", false = morning summary
+  final bool isCare; // a care reminder (medicine etc.): rings like an alarm
+  final String payload;
 }
 
-/// Schedules local notifications: a morning summary per day with events, and
-/// one reminder an hour before each dated event.
+/// Schedules local notifications: a morning summary per day with events,
+/// one reminder an hour before each dated event, and an alarm for every care reminder.
 class UpcomingNotificationService {
   UpcomingNotificationService._();
   static final UpcomingNotificationService instance = UpcomingNotificationService._();
@@ -38,9 +44,15 @@ class UpcomingNotificationService {
   static const Duration reminderLead = Duration(hours: 1);
   static const int _maxScheduled = 60; // iOS keeps at most 64 pending notifications
 
-  // Notification ids: digests 1000..1029, reminders 2000000 + event id.
+  // Notification ids: digests 1000..1029, reminders 2000000 + event id,
+  // care reminders 300000000 + reminder id * 1000 + day of year (one id per occurrence).
   static const int _digestBase = 1000;
   static const int _reminderBase = 2000000;
+  static const int _careBase = 300000000;
+  static const int careHorizonDays = 7;
+
+  static const String upcomingPayload = 'upcoming';
+  static const String _carePayloadPrefix = 'care:';
   static const int _testId = 999;
   static const int _scheduledTestId = 998;
 
@@ -48,6 +60,8 @@ class UpcomingNotificationService {
   static const String _digestChannelName = 'Daily reminders';
   static const String _reminderChannelId = 'event_reminders';
   static const String _reminderChannelName = 'Event reminders';
+  static const String _careChannelId = 'care_reminders';
+  static const String _careChannelName = 'Care reminders';
 
   static const String _prefDaily = 'daily_reminder_enabled';
   static const String _prefBefore = 'before_reminder_enabled';
@@ -57,6 +71,7 @@ class UpcomingNotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   final TimelineService _timeline = TimelineService();
+  final CareService _care = CareService();
   final StreamController<String> _taps = StreamController<String>.broadcast();
 
   bool _initialized = false;
@@ -224,10 +239,6 @@ class UpcomingNotificationService {
 
     final daily = await isDailyEnabled();
     final before = await isBeforeEnabled();
-    if (!daily && !before) {
-      await _plugin.cancelAll();
-      return;
-    }
 
     // Only check here. sync() runs on every resume, and asking from here would
     // open the system prompt again each time the app comes back (Android 13+).
@@ -238,18 +249,32 @@ class UpcomingNotificationService {
       return;
     }
 
-    _conversationId ??= await _timeline.ensureConversation(accessToken: tokens.accessToken);
-
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final last = DateTime(today.year, today.month, today.day + horizonDays - 1);
 
-    final events = await _timeline.getUpcoming(
-      accessToken: tokens.accessToken,
-      conversationId: _conversationId!,
-      from: today,
-      to: last,
-    );
+    // Care reminders are always scheduled: the memory toggles in Settings don't turn them off.
+    // If they can't be fetched, keep the alarms already set rather than cancelling them.
+    List<_PlannedNotification> care;
+    var careFailed = false;
+    try {
+      care = await _planCareReminders(tokens, now);
+    } catch (e) {
+      debugPrint('[notifications] could not load care reminders: $e');
+      care = const [];
+      careFailed = true;
+    }
+
+    var events = <UpcomingEvent>[];
+    if (daily || before) {
+      _conversationId ??= await _timeline.ensureConversation(accessToken: tokens.accessToken);
+      events = await _timeline.getUpcoming(
+        accessToken: tokens.accessToken,
+        conversationId: _conversationId!,
+        from: today,
+        to: last,
+      );
+    }
     events.sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
     for (final event in events) {
       debugPrint(
@@ -302,14 +327,22 @@ class UpcomingNotificationService {
       }
     }
 
-    // Keep the soonest ones (iOS pending limit), then make the device match the plan.
+    // Care alarms first, then the soonest memory notifications (iOS pending limit),
+    // then make the device match the plan.
+    care.sort((a, b) => a.fireAt.compareTo(b.fireAt));
     plan.sort((a, b) => a.fireAt.compareTo(b.fireAt));
-    final chosen = plan.take(_maxScheduled).toList();
-    _logScheduledNotifications(chosen: chosen, totalPlanned: plan.length);
+    final chosenCare = care.take(_maxScheduled).toList();
+    final chosen = [...chosenCare, ...plan.take(_maxScheduled - chosenCare.length)];
+    _logScheduledNotifications(chosen: chosen, totalPlanned: plan.length + care.length);
     final keep = chosen.map((p) => p.id).toSet();
 
+    // Never cancel a notification that is on screen (e.g. an alarm ringing right now): the
+    // plugin can still list it as pending after it fired. It is cleared when marked done.
+    final showing = await _showingIds();
     for (final pending in await _plugin.pendingNotificationRequests()) {
       if (pending.id == _scheduledTestId) continue; // leave the manual test alone
+      if (showing.contains(pending.id)) continue;
+      if (careFailed && _isCareId(pending.id)) continue; // offline: keep the alarms we have
       if (!keep.contains(pending.id)) await _plugin.cancel(id: pending.id);
     }
     for (final item in chosen) {
@@ -347,9 +380,11 @@ class UpcomingNotificationService {
         title: n.title,
         body: n.body,
         scheduledDate: when,
-        notificationDetails: _details(n.body, reminder: n.isReminder),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        payload: 'upcoming',
+        notificationDetails: _detailsFor(n),
+        // Care reminders are real alarm-clock alarms: phone battery savers (e.g. HiOS) hold back or
+        // delay normal app alarms while the screen is off, but always deliver alarm clocks on time.
+        androidScheduleMode: n.isCare ? AndroidScheduleMode.alarmClock : AndroidScheduleMode.exactAllowWhileIdle,
+        payload: n.payload,
       );
     } on PlatformException catch (e) {
       final code = e.code.toLowerCase();
@@ -368,9 +403,9 @@ class UpcomingNotificationService {
         title: n.title,
         body: n.body,
         scheduledDate: when,
-        notificationDetails: _details(n.body, reminder: n.isReminder),
+        notificationDetails: _detailsFor(n),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        payload: 'upcoming',
+        payload: n.payload,
       );
     }
   }
@@ -386,7 +421,7 @@ class UpcomingNotificationService {
     );
 
     for (final item in chosen) {
-      final kind = item.isReminder ? 'event-reminder' : 'morning-summary';
+      final kind = item.isCare ? 'care-reminder' : item.isReminder ? 'event-reminder' : 'morning-summary';
       final body = item.body.replaceAll('\n', ' | ');
       debugPrint(
         '[notifications] set $kind '
@@ -396,6 +431,152 @@ class UpcomingNotificationService {
         'body="$body"',
       );
     }
+  }
+
+  // ------------------------------------------------------- care reminders
+  /// One alarm per care reminder occurrence for the next [careHorizonDays] days.
+  /// Today's occurrence follows the server's status for today: nothing if it is already
+  /// done or missed, the snooze time if it was snoozed. Other days always start fresh.
+  Future<List<_PlannedNotification>> _planCareReminders(AuthTokens tokens, DateTime now) async {
+    final results = await Future.wait([
+      _care.listReminders(accessToken: tokens.accessToken),
+      _care.getSchedule(accessToken: tokens.accessToken),
+    ]);
+    final reminders = results[0] as List<CareReminder>;
+    final todays = results[1] as List<ReminderOccurrence>;
+    final today = DateTime(now.year, now.month, now.day);
+
+    final plan = <_PlannedNotification>[];
+    for (final reminder in reminders) {
+      for (var offset = 0; offset < careHorizonDays; offset++) {
+        final day = DateTime(today.year, today.month, today.day + offset);
+        if (!reminder.repeatDays.contains(day.weekday - 1)) continue; // Monday = 0
+        final scheduledFor = DateTime(day.year, day.month, day.day, reminder.hour, reminder.minute);
+        var fireAt = scheduledFor;
+
+        if (offset == 0) {
+          final occurrence = todays
+              .where((o) => o.reminderId == reminder.id && o.scheduledFor == scheduledFor)
+              .firstOrNull;
+          if (occurrence == null) continue; // e.g. added after today's time had passed
+          if (occurrence.status == OccurrenceStatus.done || occurrence.status == OccurrenceStatus.missed) continue;
+          if (occurrence.status == OccurrenceStatus.snoozed && occurrence.snoozedUntil != null) {
+            fireAt = occurrence.snoozedUntil!;
+          }
+        }
+        if (!fireAt.isAfter(now)) continue;
+
+        final details = (reminder.details ?? '').trim();
+        plan.add(
+          _PlannedNotification(
+            id: careNotificationId(reminder.id, scheduledFor),
+            fireAt: fireAt,
+            title: reminder.title,
+            body: details.isEmpty
+                ? '${formatClock(scheduledFor)} · Tap to open and mark it as done'
+                : '${formatClock(scheduledFor)} · $details',
+            isReminder: true,
+            isCare: true,
+            payload: carePayload(reminder.id, scheduledFor),
+          ),
+        );
+      }
+    }
+    return plan;
+  }
+
+  /// Stable id for one occurrence, so a snooze replaces that day's alarm.
+  static int careNotificationId(int reminderId, DateTime scheduledFor) {
+    final dayOfYear = DateTime.utc(scheduledFor.year, scheduledFor.month, scheduledFor.day)
+        .difference(DateTime.utc(scheduledFor.year))
+        .inDays;
+    return _careBase + reminderId * 1000 + dayOfYear;
+  }
+
+  static bool _isCareId(int id) => id >= _careBase;
+
+  Future<Set<int>> _showingIds() async {
+    try {
+      return {for (final n in await _plugin.getActiveNotifications()) if (n.id != null) n.id!};
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Reverse of [careNotificationId]: which reminder, and on which day (this year, or last
+  /// year for a late-December alarm seen in early January).
+  static ({int reminderId, DateTime day}) careOccurrenceFromId(int id, {DateTime? now}) {
+    final rest = id - _careBase;
+    final today = now ?? DateTime.now();
+    var day = DateTime(today.year, 1, 1 + rest % 1000);
+    if (day.isAfter(today.add(const Duration(days: 1)))) day = DateTime(today.year - 1, 1, 1 + rest % 1000);
+    return (reminderId: rest ~/ 1000, day: day);
+  }
+
+  static String carePayload(int reminderId, DateTime scheduledFor) =>
+      '$_carePayloadPrefix$reminderId|${scheduledFor.toIso8601String()}';
+
+  /// Reads a payload made by [carePayload]; null for any other notification.
+  static ({int reminderId, DateTime scheduledFor})? parseCarePayload(String? payload) {
+    if (payload == null || !payload.startsWith(_carePayloadPrefix)) return null;
+    final parts = payload.substring(_carePayloadPrefix.length).split('|');
+    if (parts.length != 2) return null;
+    final id = int.tryParse(parts[0]);
+    final at = DateTime.tryParse(parts[1]);
+    if (id == null || at == null) return null;
+    return (reminderId: id, scheduledFor: at);
+  }
+
+  /// Care reminder alarms showing right now (e.g. one just opened the app over the lock screen
+  /// without being tapped), newest day first, so the app can show the reminder screen.
+  /// Read from the notification id (some phones don't return the payload of active notifications).
+  Future<List<({int reminderId, DateTime day})>> ringingCareReminders() async {
+    if (!isSupported) return const [];
+    await init();
+    try {
+      final active = await _plugin.getActiveNotifications();
+      final ringing = [
+        for (final n in active)
+          if (n.id != null && _isCareId(n.id!)) careOccurrenceFromId(n.id!),
+      ];
+      ringing.sort((a, b) => b.day.compareTo(a.day));
+      return ringing;
+    } catch (e) {
+      debugPrint('[notifications] could not read active notifications: $e');
+      return const [];
+    }
+  }
+
+  /// Removes the alarm for one occurrence (ringing or still pending), e.g. once it is marked done.
+  Future<void> cancelCareReminder(int reminderId, DateTime scheduledFor) async {
+    if (!isSupported) return;
+    await init();
+    await _plugin.cancel(id: careNotificationId(reminderId, scheduledFor));
+  }
+
+  NotificationDetails _detailsFor(_PlannedNotification n) {
+    if (!n.isCare) return _details(n.body, reminder: n.isReminder);
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        _careChannelId,
+        _careChannelName,
+        channelDescription: 'Medicines and other reminders set by you or your caretaker. Rings like an alarm.',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
+        audioAttributesUsage: AudioAttributesUsage.alarm, // uses the alarm volume, plays in silent mode
+        fullScreenIntent: true, // opens the reminder screen over the lock screen
+        additionalFlags: Int32List.fromList(const [4]), // FLAG_INSISTENT: keeps ringing until opened
+        visibility: NotificationVisibility.public, // readable on the lock screen
+        ticker: n.title,
+        styleInformation: BigTextStyleInformation(n.body),
+      ),
+      iOS: const DarwinNotificationDetails(
+        presentAlert: true,
+        presentSound: true,
+        interruptionLevel: InterruptionLevel.timeSensitive,
+      ),
+    );
   }
 
   NotificationDetails _details(String body, {required bool reminder}) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/api_config.dart';
+import '../auth/email_code.dart';
 import '../../core/utils/server_time.dart';
 import '../timeline/timeline_service.dart';
 import 'domain/care_models.dart';
@@ -55,6 +56,14 @@ class CareLink {
       linkedAt: parseServerUtc(json['linked_at'] as String?) ?? DateTime.now(),
     );
   }
+}
+
+enum ReminderResponseAction {
+  taken('taken'),
+  snooze('snooze');
+
+  const ReminderResponseAction(this.apiValue);
+  final String apiValue;
 }
 
 class CareService {
@@ -123,8 +132,9 @@ class CareService {
   // ── Add a patient ─────────────────────────────────────────────────────────
 
   /// Creates an account for someone who cannot manage a password.
-  /// Returns the link and a code they type on their phone (Sign in → Join with a code).
-  Future<(CareLink, LinkCode)> createPatient({
+  /// Returns the link and a code they type on their phone (Sign in → Join with a code),
+  /// or a [CodeChallenge] when a code was emailed to the patient first: finish with [verifyPatient].
+  Future<({CareLink? link, LinkCode? joinCode, CodeChallenge? challenge})> createPatient({
     required String accessToken,
     required String name,
     required String email,
@@ -136,6 +146,25 @@ class CareService {
       'email': email,
       'password': password,
       'relationship_type': relationshipType,
+    }) as Map<String, dynamic>;
+    final challenge = CodeChallenge.tryParse(body);
+    if (challenge != null) return (link: null, joinCode: null, challenge: challenge);
+    return (
+      link: CareLink.fromJson(body['patient'] as Map<String, dynamic>),
+      joinCode: LinkCode.fromJson(body['join_code'] as Map<String, dynamic>),
+      challenge: null,
+    );
+  }
+
+  /// Creates the patient's account with the code that was emailed to them.
+  Future<(CareLink, LinkCode)> verifyPatient({
+    required String accessToken,
+    required String verificationToken,
+    required String code,
+  }) async {
+    final body = await _post(accessToken, '${ApiConfig.carePatientsPath}/verify', {
+      'verification_token': verificationToken,
+      'code': code,
     }) as Map<String, dynamic>;
     return (
       CareLink.fromJson(body['patient'] as Map<String, dynamic>),
@@ -186,12 +215,20 @@ class CareService {
     await _post(accessToken, ApiConfig.messageStatusPath, {'message_id': messageId, 'status': status.apiValue});
   }
 
-  Future<void> updateReminderStatus({
+  /// "Mark as done" (or snooze) for one day's occurrence of a reminder.
+  /// Only that day changes: a daily reminder is fresh again tomorrow.
+  Future<ReminderOccurrence> respondToReminder({
     required String accessToken,
     required int reminderId,
-    required ItemStatus status,
+    required DateTime scheduledFor,
+    required ReminderResponseAction action,
   }) async {
-    await _post(accessToken, ApiConfig.reminderStatusPath(reminderId), {'status': status.apiValue});
+    final body = await _post(accessToken, ApiConfig.reminderRespondPath(reminderId), {
+      // wall-clock time, no time zone (same as the server sent it)
+      'scheduled_for': scheduledFor.toIso8601String(),
+      'action': action.apiValue,
+    });
+    return ReminderOccurrence.fromJson(body as Map<String, dynamic>);
   }
 
   // ── Reports ───────────────────────────────────────────────────────────────
@@ -216,8 +253,14 @@ class CareService {
     return (body as List<dynamic>).map((e) => CareReminder.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<List<ReminderOccurrence>> getSchedule({required String accessToken, int? patientId}) async {
-    final query = patientId == null ? '' : '?patient_id=$patientId';
+  /// One day's reminders with their status for that day (today if [day] is null).
+  Future<List<ReminderOccurrence>> getSchedule({required String accessToken, int? patientId, DateTime? day}) async {
+    String two(int v) => v.toString().padLeft(2, '0');
+    final params = [
+      if (patientId != null) 'patient_id=$patientId',
+      if (day != null) 'day=${day.year}-${two(day.month)}-${two(day.day)}',
+    ];
+    final query = params.isEmpty ? '' : '?${params.join('&')}';
     final body = await _get(accessToken, '${ApiConfig.reminderSchedulePath}$query');
     return (body as List<dynamic>).map((e) => ReminderOccurrence.fromJson(e as Map<String, dynamic>)).toList();
   }

@@ -27,6 +27,8 @@ class ApiConfig {
   static const String authPrefix = '/api/v1/auth';
   static const String loginPath = '$authPrefix/login';
   static const String registerPath = '$authPrefix/register';
+  static const String verifyCodePath = '$authPrefix/verify-code';
+  static const String resendCodePath = '$authPrefix/resend-code';
   static const String refreshPath = '$authPrefix/refresh';
 
   static const String conversationsPath = '/api/v1/conversations';
@@ -38,7 +40,7 @@ class ApiConfig {
   static const String deleteMessagePath = '$messagesPrefix/delete';
   static const String messageStatusPath = '$messagesPrefix/status';
   static const String reportsPath = '/api/v1/reports/';
-  static String reminderStatusPath(int reminderId) => '$remindersPrefix/$reminderId/status';
+  static String reminderRespondPath(int reminderId) => '$remindersPrefix/$reminderId/respond';
 
   static const String timelinePrefix = '/api/v1/timeline';
   static const String timelineMemoriesPath = '$timelinePrefix/memories';
@@ -50,6 +52,8 @@ class ApiConfig {
   static const String mePath = '$usersPrefix/me';
   static const String updateMePath = '$usersPrefix/me/update';
   static const String changePasswordPath = '$usersPrefix/me/change-password';
+  static const String reportEmailsPath = '$usersPrefix/me/report-emails';
+  static const String sendTestReportPath = '$usersPrefix/me/report-emails/send-test';
 
   static const String carePrefix = '/api/v1/care';
   static const String careLinkCodePath = '$carePrefix/link-code';
