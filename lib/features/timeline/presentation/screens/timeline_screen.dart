@@ -4,7 +4,9 @@ import 'package:just_audio/just_audio.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/utils/item_status.dart';
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../../core/widgets/status_chip.dart';
 import '../../../care/care_service.dart';
 import '../../../auth/auth_service.dart';
@@ -39,6 +41,9 @@ class _TimelineScreenState extends State<TimelineScreen> {
   bool _isLoadingMore = false;
   bool _hasMore = true;
   String? _error;
+
+  /// The server could not be reached: the memories shown are the saved ones.
+  bool _offline = false;
 
   List<MemoryEntry> _allMemories = const [];
   String? _activeTag;
@@ -110,31 +115,35 @@ class _TimelineScreenState extends State<TimelineScreen> {
 
     try {
       final offset = reset ? 0 : _allMemories.length;
-      final fetched = await _timelineService.getMemories(
-        accessToken: widget.tokens.accessToken,
-        conversationId: _conversationId!,
-        limit: _pageSize,
-        offset: offset,
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        if (reset) {
-          _allMemories = fetched;
-          _expandedId = null;
-        } else {
-          final existingIds = _allMemories.map((e) => e.id).toSet();
-          final merged = List<MemoryEntry>.from(_allMemories);
-          for (final item in fetched) {
-            if (!existingIds.contains(item.id)) {
-              merged.add(item);
+      // saved memories show straight away (and while offline), then the server's replace them
+      final offline = await loadCachedThenFresh<List<MemoryEntry>>(
+        fetch: ({required cacheOnly}) => _timelineService.getMemories(
+          accessToken: widget.tokens.accessToken,
+          conversationId: _conversationId!,
+          limit: _pageSize,
+          offset: offset,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (fetched, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            if (reset) {
+              _allMemories = fetched;
+              if (!fromCache) _expandedId = null;
+              _isLoading = false;
+            } else {
+              final fresh = {for (final m in fetched) m.id: m};
+              final existingIds = _allMemories.map((e) => e.id).toSet();
+              _allMemories = [
+                for (final m in _allMemories) fresh[m.id] ?? m,
+                ...fetched.where((m) => !existingIds.contains(m.id)),
+              ];
             }
-          }
-          _allMemories = merged;
-        }
-        _hasMore = fetched.length == _pageSize;
-      });
+            _hasMore = fetched.length == _pageSize;
+          });
+        },
+      );
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -260,6 +269,12 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 _activeTag = null;
                 _expandedId = null;
               }),
+            ),
+          if (_offline)
+            OfflineBanner(
+              hasData: _allMemories.isNotEmpty,
+              onRetry: () => _loadMemories(reset: true),
+              margin: const EdgeInsets.fromLTRB(20, 10, 20, 0),
             ),
           if (_error != null)
             ErrorBanner(

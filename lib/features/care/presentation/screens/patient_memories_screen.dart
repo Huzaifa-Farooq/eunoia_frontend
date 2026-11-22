@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../../timeline/timeline_service.dart';
 import '../../care_service.dart';
@@ -34,6 +36,9 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
   bool _isLoading = true;
   String? _error;
 
+  /// The server could not be reached: what is shown is the saved data.
+  bool _offline = false;
+
   @override
   void initState() {
     super.initState();
@@ -53,12 +58,23 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
       _error = null;
     });
     try {
-      final memories = await _careService.listPatientMemories(
-        accessToken: widget.tokens.accessToken,
-        patientId: widget.header.link.userId,
-        limit: 50,
+      // saved data shows straight away (and while offline), then the server's replaces it
+      final offline = await loadCachedThenFresh<List<MemoryEntry>>(
+        fetch: ({required cacheOnly}) => _careService.listPatientMemories(
+          accessToken: widget.tokens.accessToken,
+          patientId: widget.header.link.userId,
+          limit: 50,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (data, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _memories = data;
+            _isLoading = false;
+          });
+        },
       );
-      if (mounted) setState(() => _memories = memories);
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -95,6 +111,8 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
           padding: EdgeInsets.only(bottom: navClearance(context)),
           children: [
             PatientPageHeader(data: widget.header, title: 'Memories'),
+            if (_offline)
+              OfflineBanner(hasData: _memories.isNotEmpty, onRetry: _load, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             if (_error != null) ErrorBanner(message: _error!, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
@@ -106,7 +124,7 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
               EmptyState(
                 icon: Icons.inbox_outlined,
                 title: 'No memories yet',
-                message: 'Memories ${widget.header.name} saves, and ones you add, show up here.',
+                message: 'Memories you add for ${widget.header.name} show up here.',
               )
             else
               ..._memories.map(

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/offline/api_cache.dart';
 import 'core/settings/app_preferences.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/brand_colors.dart';
@@ -143,6 +144,7 @@ class _MyAppState extends State<MyApp> {
     unawaited(_authService.clearSavedSession());
     UpcomingNotificationService.instance.reset(); // clear scheduled reminders on logout
     unawaited(MessageQueue.instance.clear()); // unsent messages belong to this user
+    unawaited(ApiCache.instance.clear()); // saved pages too
     setState(() {
       _tokens = null;
       _conversationId = null;
@@ -369,6 +371,7 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
     final pages = [
       HomeScreen(
         tokens: widget.tokens,
+        conversationId: widget.conversationId,
         onLogout: widget.onLogout,
         onOpenAccounts: _openAccounts,
       ),

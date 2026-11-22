@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/utils/format.dart';
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../care_service.dart';
 import '../../domain/care_models.dart';
@@ -40,6 +42,9 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
   bool _isLoading = true;
   String? _error;
 
+  /// The server could not be reached: what is shown is the saved data.
+  bool _offline = false;
+
   @override
   void initState() {
     super.initState();
@@ -59,11 +64,22 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
       _error = null;
     });
     try {
-      final overview = await _careService.getOverview(
-        accessToken: widget.tokens.accessToken,
-        patientId: widget.header.link.userId,
+      // saved data shows straight away (and while offline), then the server's replaces it
+      final offline = await loadCachedThenFresh<PatientOverview>(
+        fetch: ({required cacheOnly}) => _careService.getOverview(
+          accessToken: widget.tokens.accessToken,
+          patientId: widget.header.link.userId,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (data, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _overview = data;
+            _isLoading = false;
+          });
+        },
       );
-      if (mounted) setState(() => _overview = overview);
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -93,6 +109,8 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
                     : BrandColors.hint,
               ),
             ),
+            if (_offline)
+              OfflineBanner(hasData: _overview != null, onRetry: _load, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             if (_error != null) ErrorBanner(message: _error!, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
 
             // ── Open alerts ───────────────────────────────────────────

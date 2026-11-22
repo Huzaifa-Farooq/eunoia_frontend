@@ -9,16 +9,28 @@ import '../../care/care_service.dart';
 import '../../care/domain/care_models.dart';
 import '../../care/presentation/widgets/care_widgets.dart';
 import '../../care/presentation/widgets/reminder_dialog.dart';
+import '../../care/presentation/screens/my_reminders_screen.dart';
 import '../../../core/utils/format.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/brand_colors.dart';
+import '../../../core/offline/cached_load.dart';
 import '../../../core/widgets/aurora.dart';
+import '../../../core/widgets/offline_banner.dart';
 import '../../../core/widgets/status_chip.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.tokens, required this.onLogout, required this.onOpenAccounts});
+  const HomeScreen({
+    super.key,
+    required this.tokens,
+    this.conversationId,
+    required this.onLogout,
+    required this.onOpenAccounts,
+  });
 
   final AuthTokens tokens;
+
+  /// The user's conversation, when already known (needed to show saved data offline).
+  final int? conversationId;
   final VoidCallback onLogout;
   final VoidCallback onOpenAccounts;
 
@@ -35,7 +47,11 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isPlayingAudio = false;
   int? _playingAudioMessageId;
   String? _error;
+
+  /// The server could not be reached: what is shown is the saved data.
+  bool _offline = false;
   List<ChatMessage> _upcomingTasks = const [];
+
   /// Today's care reminders, each with today's status only.
   List<ReminderOccurrence> _reminders = const [];
 
@@ -76,52 +92,37 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadReminders();
 
     try {
-      final conversationId = await _chatService.createConversation(
-        accessToken: widget.tokens.accessToken,
-      );
+      final conversationId =
+          widget.conversationId ??
+          await _chatService.createConversation(
+            accessToken: widget.tokens.accessToken,
+          );
 
       const limit = 20;
-      final messages = await _chatService.getMessages(
-        accessToken: widget.tokens.accessToken,
-        conversationId: conversationId,
-        limit: limit,
-        offset: 0,
-      );
-
-      final today = DateTime.now();
-      final todayOnly = DateTime(today.year, today.month, today.day);
-
-      final upcoming =
-          messages.where((message) {
-            final start = message.actionDateStart;
-            if (start == null) {
-              return false;
-            }
-
-            final startDay = DateTime(start.year, start.month, start.day);
-            return !startDay.isBefore(todayOnly);
-          }).toList()..sort((a, b) {
-            final aStart = a.actionDateStart ?? a.createdAt;
-            final bStart = b.actionDateStart ?? b.createdAt;
-            final compare = aStart.compareTo(bStart);
-            if (compare != 0) {
-              return compare;
-            }
-            return a.createdAt.compareTo(b.createdAt);
+      // saved tasks show straight away (and while offline), then the server's replace them
+      final offline = await loadCachedThenFresh<List<ChatMessage>>(
+        fetch: ({required cacheOnly}) => _chatService.getMessages(
+          accessToken: widget.tokens.accessToken,
+          conversationId: conversationId,
+          limit: limit,
+          offset: 0,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (messages, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _upcomingTasks = _upcomingFrom(messages);
+            _isLoading = false;
           });
-
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _upcomingTasks = upcoming;
-      });
+        },
+      );
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = isNetworkError(e)
-              ? "Can't reach the server right now. Pull down to try again."
+          _offline = isNetworkError(e);
+          _error = _offline
+              ? null
               : e.toString().replaceFirst('Exception: ', '');
         });
       }
@@ -134,17 +135,57 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Memories whose date is today or later, soonest first.
+  List<ChatMessage> _upcomingFrom(List<ChatMessage> messages) {
+    final today = DateTime.now();
+    final todayOnly = DateTime(today.year, today.month, today.day);
+
+    final upcoming =
+        messages.where((message) {
+          final start = message.actionDateStart;
+          if (start == null) {
+            return false;
+          }
+
+          final startDay = DateTime(start.year, start.month, start.day);
+          return !startDay.isBefore(todayOnly);
+        }).toList()..sort((a, b) {
+          final aStart = a.actionDateStart ?? a.createdAt;
+          final bStart = b.actionDateStart ?? b.createdAt;
+          final compare = aStart.compareTo(bStart);
+          if (compare != 0) {
+            return compare;
+          }
+          return a.createdAt.compareTo(b.createdAt);
+        });
+    return upcoming;
+  }
+
   /// Today's reminders with today's status; a failure here shouldn't hide the rest of home.
   Future<void> _loadReminders() async {
     try {
-      final today = await _careService.getSchedule(
-        accessToken: widget.tokens.accessToken,
+      final offline = await loadCachedThenFresh<List<ReminderOccurrence>>(
+        fetch: ({required cacheOnly}) => _careService.getSchedule(
+          accessToken: widget.tokens.accessToken,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (today, {required fromCache}) {
+          today.sort((a, b) => a.scheduledFor.compareTo(b.scheduledFor));
+          if (mounted) setState(() => _reminders = today);
+        },
       );
-      today.sort((a, b) => a.scheduledFor.compareTo(b.scheduledFor));
-      if (mounted) setState(() => _reminders = today);
+      if (mounted && offline) setState(() => _offline = true);
     } catch (_) {
       // keep whatever was shown before
     }
+  }
+
+  void _openMyReminders() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MyRemindersScreen(tokens: widget.tokens),
+      ),
+    );
   }
 
   /// Reminders are confirmed from the reminder screen, never changed in place.
@@ -158,7 +199,10 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _reminders = [
         for (final r in _reminders)
-          r.reminderId == updated.reminderId && r.scheduledFor == updated.scheduledFor ? updated : r,
+          r.reminderId == updated.reminderId &&
+                  r.scheduledFor == updated.scheduledFor
+              ? updated
+              : r,
       ];
     });
   }
@@ -297,7 +341,9 @@ class _HomeScreenState extends State<HomeScreen> {
               // tap your avatar to switch to someone you care for
               leading: GestureDetector(
                 onTap: widget.onOpenAccounts,
-                child: _Avatar(initial: name.isEmpty ? 'E' : name[0].toUpperCase()),
+                child: _Avatar(
+                  initial: name.isEmpty ? 'E' : name[0].toUpperCase(),
+                ),
               ),
               actions: [
                 SquareIconButton(
@@ -315,6 +361,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 daysFromToday: _daysFromToday,
               ),
             ),
+            if (_offline) ...[
+              const SizedBox(height: 14),
+              OfflineBanner(
+                hasData: _upcomingTasks.isNotEmpty || _reminders.isNotEmpty,
+                onRetry: _loadUpcomingTasks,
+                margin: const EdgeInsets.symmetric(horizontal: 20),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 14),
               ErrorBanner(
@@ -470,10 +524,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: "Today's reminders",
                 trailing:
                     '${_reminders.where((r) => r.isDone).length} of ${_reminders.length} done',
+                onTrailingTap: _openMyReminders,
               ),
               ..._reminders.map(
                 (r) => _ReminderCard(
-                  key: ValueKey('reminder-${r.reminderId}-${r.scheduledFor.toIso8601String()}'),
+                  key: ValueKey(
+                    'reminder-${r.reminderId}-${r.scheduledFor.toIso8601String()}',
+                  ),
                   occurrence: r,
                   onTap: () => _openReminder(r),
                 ),
@@ -488,7 +545,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
 /// One of today's reminders: time, title and today's status. Tap to open the reminder screen.
 class _ReminderCard extends StatelessWidget {
-  const _ReminderCard({super.key, required this.occurrence, required this.onTap});
+  const _ReminderCard({
+    super.key,
+    required this.occurrence,
+    required this.onTap,
+  });
 
   final ReminderOccurrence occurrence;
   final VoidCallback onTap;
@@ -501,14 +562,19 @@ class _ReminderCard extends StatelessWidget {
       OccurrenceStatus.done => (BrandColors.success, BrandColors.successSoft),
       OccurrenceStatus.missed => (BrandColors.danger, BrandColors.dangerSoft),
       OccurrenceStatus.due => (BrandColors.warning, BrandColors.warningSoft),
-      OccurrenceStatus.snoozed => (BrandColors.catStudy, BrandColors.catStudySoft),
+      OccurrenceStatus.snoozed => (
+        BrandColors.catStudy,
+        BrandColors.catStudySoft,
+      ),
       OccurrenceStatus.upcoming => (BrandColors.blue, BrandColors.blueSoft),
     };
     final hint = switch (r.status) {
-      OccurrenceStatus.done when r.respondedAt != null => 'Done at ${formatTime(r.respondedAt!)}',
+      OccurrenceStatus.done when r.respondedAt != null =>
+        'Done at ${formatTime(r.respondedAt!)}',
       OccurrenceStatus.missed => 'Missed · tap to mark as done',
       OccurrenceStatus.due => 'Tap to mark as done',
-      OccurrenceStatus.snoozed when r.snoozedUntil != null => 'Snoozed until ${formatTime(r.snoozedUntil!)}',
+      OccurrenceStatus.snoozed when r.snoozedUntil != null =>
+        'Snoozed until ${formatTime(r.snoozedUntil!)}',
       _ => null,
     };
 
@@ -537,7 +603,11 @@ class _ReminderCard extends StatelessWidget {
                 ),
                 Text(
                   at.hour >= 12 ? 'PM' : 'AM',
-                  style: AppText.text(10.5, weight: FontWeight.w800, color: color),
+                  style: AppText.text(
+                    10.5,
+                    weight: FontWeight.w800,
+                    color: color,
+                  ),
                 ),
               ],
             ),
@@ -551,7 +621,11 @@ class _ReminderCard extends StatelessWidget {
                   r.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.text(14.5, weight: FontWeight.w600, height: 1.3),
+                  style: AppText.text(
+                    14.5,
+                    weight: FontWeight.w600,
+                    height: 1.3,
+                  ),
                 ),
                 if (r.details != null && r.details!.isNotEmpty)
                   Text(
@@ -562,7 +636,14 @@ class _ReminderCard extends StatelessWidget {
                   ),
                 if (hint != null) ...[
                   const SizedBox(height: 4),
-                  Text(hint, style: AppText.text(12, weight: FontWeight.w700, color: color)),
+                  Text(
+                    hint,
+                    style: AppText.text(
+                      12,
+                      weight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -597,7 +678,10 @@ class _Avatar extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Text(initial, style: AppText.heading(18, color: BrandColors.onAccent)),
+          Text(
+            initial,
+            style: AppText.heading(18, color: BrandColors.onAccent),
+          ),
           Positioned(
             right: -14,
             bottom: -14,
@@ -609,7 +693,11 @@ class _Avatar extends StatelessWidget {
                 shape: BoxShape.circle,
                 border: Border.all(color: BrandColors.chatInputBorder),
               ),
-              child: const Icon(Icons.swap_horiz_rounded, size: 13, color: BrandColors.blue),
+              child: const Icon(
+                Icons.swap_horiz_rounded,
+                size: 13,
+                color: BrandColors.blue,
+              ),
             ),
           ),
         ],
@@ -619,10 +707,11 @@ class _Avatar extends StatelessWidget {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle({required this.title, this.trailing});
+  const _SectionTitle({required this.title, this.trailing, this.onTrailingTap});
 
   final String title;
   final String? trailing;
+  final VoidCallback? onTrailingTap;
 
   @override
   Widget build(BuildContext context) {
@@ -637,12 +726,15 @@ class _SectionTitle extends StatelessWidget {
             ),
           ),
           if (trailing != null)
-            Text(
-              trailing!,
-              style: AppText.text(
-                13,
-                weight: FontWeight.w700,
-                color: BrandColors.blue,
+            GestureDetector(
+              onTap: onTrailingTap,
+              child: Text(
+                onTrailingTap == null ? trailing! : '${trailing!} ›',
+                style: AppText.text(
+                  13,
+                  weight: FontWeight.w700,
+                  color: BrandColors.blue,
+                ),
               ),
             ),
         ],

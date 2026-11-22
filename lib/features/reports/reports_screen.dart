@@ -4,7 +4,9 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/brand_colors.dart';
 import '../../core/utils/format.dart';
 import '../../core/utils/item_status.dart';
+import '../../core/offline/cached_load.dart';
 import '../../core/widgets/aurora.dart';
+import '../../core/widgets/offline_banner.dart';
 import '../../core/widgets/status_chip.dart';
 import '../auth/auth_service.dart';
 import '../care/care_service.dart';
@@ -40,6 +42,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String? _error;
   int _requestId = 0;
 
+  /// The server could not be reached: the report shown is the saved one.
+  bool _offline = false;
+
   @override
   void initState() {
     super.initState();
@@ -53,14 +58,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
       _error = null;
     });
     try {
-      final report = await _careService.getReport(
-        accessToken: widget.tokens.accessToken,
-        period: _period,
-        offset: _offset,
-        patientId: widget.patientId,
+      // the saved report shows straight away (and while offline), then the server's replaces it
+      final offline = await loadCachedThenFresh<ProgressReport>(
+        fetch: ({required cacheOnly}) => _careService.getReport(
+          accessToken: widget.tokens.accessToken,
+          period: _period,
+          offset: _offset,
+          patientId: widget.patientId,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (report, {required fromCache}) {
+          if (mounted && request == _requestId) setState(() => _report = report);
+        },
       );
-      if (!mounted || request != _requestId) return;
-      setState(() => _report = report);
+      if (mounted && request == _requestId) setState(() => _offline = offline);
     } catch (e) {
       if (mounted && request == _requestId) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -154,6 +165,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 onNext: _offset == 0 || _isLoading ? null : () => _shift(1),
               ),
             ),
+            if (_offline && !_isLoading)
+              OfflineBanner(
+                hasData: report != null,
+                onRetry: _load,
+                margin: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+              ),
             if (_error != null)
               ErrorBanner(
                 message: _error!,

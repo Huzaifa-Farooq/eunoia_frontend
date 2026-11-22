@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/utils/format.dart';
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../care_service.dart';
 import '../../domain/care_models.dart';
@@ -29,6 +31,9 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
   bool _isLoading = true;
   String? _error;
 
+  /// The server could not be reached: what is shown is the saved data.
+  bool _offline = false;
+
   @override
   void initState() {
     super.initState();
@@ -48,12 +53,23 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
       _error = null;
     });
     try {
-      final alerts = await _careService.listAlerts(
-        accessToken: widget.tokens.accessToken,
-        patientId: widget.header.link.userId,
-        onlyOpen: _onlyOpen,
+      // saved data shows straight away (and while offline), then the server's replaces it
+      final offline = await loadCachedThenFresh<List<CareAlert>>(
+        fetch: ({required cacheOnly}) => _careService.listAlerts(
+          accessToken: widget.tokens.accessToken,
+          patientId: widget.header.link.userId,
+          onlyOpen: _onlyOpen,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (data, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _alerts = data;
+            _isLoading = false;
+          });
+        },
       );
-      if (mounted) setState(() => _alerts = alerts);
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -90,6 +106,8 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
                 ],
               ),
             ),
+            if (_offline)
+              OfflineBanner(hasData: _alerts.isNotEmpty, onRetry: _load, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             if (_error != null) ErrorBanner(message: _error!, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             if (_isLoading && _alerts.isEmpty)
               const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: SkeletonBox(height: 90, radius: 18))

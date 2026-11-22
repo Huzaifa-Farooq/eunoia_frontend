@@ -450,7 +450,12 @@ class UpcomingNotificationService {
     for (final reminder in reminders) {
       for (var offset = 0; offset < careHorizonDays; offset++) {
         final day = DateTime(today.year, today.month, today.day + offset);
-        if (!reminder.repeatDays.contains(day.weekday - 1)) continue; // Monday = 0
+        if (reminder.isOneTime) {
+          final on = reminder.scheduledDate!;
+          if (on.year != day.year || on.month != day.month || on.day != day.day) continue;
+        } else if (!reminder.repeatDays.contains(day.weekday - 1)) {
+          continue; // Monday = 0
+        }
         final scheduledFor = DateTime(day.year, day.month, day.day, reminder.hour, reminder.minute);
         var fireAt = scheduledFor;
 

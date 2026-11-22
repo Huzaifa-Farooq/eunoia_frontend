@@ -215,3 +215,73 @@ class CareSectionTitle extends StatelessWidget {
     );
   }
 }
+
+
+/// One reminder as set up: time, title, details and how it repeats.
+/// [onDelete] is null when the viewer did not create it (they cannot delete it).
+class ReminderSetupCard extends StatelessWidget {
+  const ReminderSetupCard({super.key, required this.reminder, this.onDelete, this.setBy});
+
+  final CareReminder reminder;
+  final VoidCallback? onDelete;
+
+  /// e.g. "Set by Sara", shown for reminders someone else set for you.
+  final String? setBy;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = reminder;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+      child: AuroraCard(
+        radius: 18,
+        padding: EdgeInsets.fromLTRB(14, 12, onDelete == null ? 14 : 6, 12),
+        child: Row(
+          children: [
+            Container(
+              width: 54,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(color: BrandColors.blueSoft, borderRadius: BorderRadius.circular(14)),
+              child: Column(
+                children: [
+                  FittedBox(
+                    child: Text(formatClock(r.hour, r.minute).split(' ').first,
+                        style: AppText.heading(16, color: BrandColors.blue)),
+                  ),
+                  Text(r.hour >= 12 ? 'PM' : 'AM',
+                      style: AppText.text(10.5, weight: FontWeight.w800, color: BrandColors.blue)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(r.title, style: AppText.text(15, weight: FontWeight.w700)),
+                  if (r.details != null && r.details!.isNotEmpty) Text(r.details!, style: AppText.muted(12.5)),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      r.isOneTime ? 'Once · ${formatDayDate(r.scheduledDate!)}' : formatRepeatDays(r.repeatDays),
+                      if (r.requiresConfirmation) 'asks to confirm',
+                      if (r.alertIfMissed) 'alert after ${r.alertAfterMinutes} min',
+                      if (setBy != null) setBy!,
+                    ].join(' · '),
+                    style: AppText.muted(12),
+                  ),
+                ],
+              ),
+            ),
+            if (onDelete != null)
+              IconButton(
+                tooltip: 'Delete',
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline_rounded, color: BrandColors.danger),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

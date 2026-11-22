@@ -6,6 +6,7 @@ import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/widgets/aurora.dart';
 import '../../../auth/auth_service.dart';
 import '../../../care/care_service.dart';
+import '../../../care/presentation/screens/my_reminders_screen.dart';
 import '../../../notifications/daily_reminder_card.dart';
 import '../../settings_service.dart';
 import '../widgets/settings_widgets.dart';
@@ -249,6 +250,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: profile == null ? null : _openPeople,
                   ),
                 ],
+                SettingsTile(
+                  icon: Icons.alarm_rounded,
+                  iconColor: BrandColors.blue,
+                  iconBg: BrandColors.blueSoft,
+                  title: 'My reminders',
+                  subtitle: 'Reminders for yourself, and ones your caretakers set',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => MyRemindersScreen(tokens: widget.tokens)),
+                  ),
+                ),
                 SettingsTile(
                   icon: Icons.favorite_border_rounded,
                   iconColor: BrandColors.catPersonal,

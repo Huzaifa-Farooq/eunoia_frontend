@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/api_config.dart';
+import '../../core/offline/api_cache.dart';
 import '../../core/utils/server_time.dart';
 import '../../core/utils/item_status.dart';
 
@@ -106,11 +107,12 @@ class TimelineService {
 		required int conversationId,
 		required int limit,
 		required int offset,
+		bool cacheOnly = false,
 	}) async {
 		final uri = Uri.parse(
 			'${ApiConfig.baseUrl}${ApiConfig.timelineMemoriesPath}?conversation_id=$conversationId&limit=$limit&offset=$offset',
 		);
-		final response = await _client.get(uri, headers: _headers(accessToken));
+		final response = await ApiCache.instance.get(uri, headers: _headers(accessToken), cacheOnly: cacheOnly);
 
 		if (response.statusCode >= 200 && response.statusCode < 300) {
 			final body = jsonDecode(response.body) as List<dynamic>;
@@ -127,6 +129,7 @@ class TimelineService {
 		required int conversationId,
 		required DateTime from,
 		required DateTime to,
+		bool cacheOnly = false,
 	}) async {
 		String d(DateTime x) =>
 				'${x.year.toString().padLeft(4, '0')}-${x.month.toString().padLeft(2, '0')}-${x.day.toString().padLeft(2, '0')}';
@@ -135,7 +138,7 @@ class TimelineService {
 			'${ApiConfig.baseUrl}${ApiConfig.timelineUpcomingPath}'
 			'?conversation_id=$conversationId&date_from=${d(from)}&date_to=${d(to)}',
 		);
-		final response = await _client.get(uri, headers: _headers(accessToken));
+		final response = await ApiCache.instance.get(uri, headers: _headers(accessToken), cacheOnly: cacheOnly);
 
 		if (response.statusCode >= 200 && response.statusCode < 300) {
 			final body = jsonDecode(response.body) as List<dynamic>;

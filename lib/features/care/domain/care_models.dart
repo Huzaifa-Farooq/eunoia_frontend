@@ -82,16 +82,19 @@ class ReminderOccurrence {
   }
 }
 
-/// A repeating reminder as set up by a caretaker.
+/// A reminder as set up by a caretaker: repeating on [repeatDays], or once on [scheduledDate].
 class CareReminder {
   const CareReminder({
     required this.id,
     required this.patientId,
+    this.createdById,
+    this.createdByName,
     required this.title,
     required this.details,
     required this.hour,
     required this.minute,
     required this.repeatDays,
+    this.scheduledDate,
     required this.requiresConfirmation,
     required this.alertIfMissed,
     required this.alertAfterMinutes,
@@ -99,6 +102,10 @@ class CareReminder {
 
   final int id;
   final int patientId;
+
+  /// Who set it up: the patient themselves or one of their caretakers.
+  final int? createdById;
+  final String? createdByName;
   final String title;
   final String? details;
   final int hour;
@@ -106,6 +113,10 @@ class CareReminder {
 
   /// Monday = 0 … Sunday = 6.
   final List<int> repeatDays;
+
+  /// Set for a one-time reminder (date only; the time is [hour]:[minute]).
+  final DateTime? scheduledDate;
+  bool get isOneTime => scheduledDate != null;
   final bool requiresConfirmation;
   final bool alertIfMissed;
   final int alertAfterMinutes;
@@ -115,11 +126,14 @@ class CareReminder {
     return CareReminder(
       id: json['id'] as int,
       patientId: json['patient_id'] as int,
+      createdById: json['created_by_id'] as int?,
+      createdByName: json['created_by_name'] as String?,
       title: (json['title'] as String?) ?? '',
       details: json['details'] as String?,
       hour: int.parse(parts[0]),
       minute: int.parse(parts[1]),
       repeatDays: ((json['repeat_days'] as List<dynamic>?) ?? const []).map((d) => d as int).toList(),
+      scheduledDate: json['scheduled_date'] == null ? null : DateTime.parse(json['scheduled_date'] as String),
       requiresConfirmation: (json['requires_confirmation'] as bool?) ?? true,
       alertIfMissed: (json['alert_if_missed'] as bool?) ?? true,
       alertAfterMinutes: (json['alert_after_minutes'] as int?) ?? 30,

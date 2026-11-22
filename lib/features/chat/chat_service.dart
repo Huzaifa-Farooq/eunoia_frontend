@@ -6,16 +6,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import '../../core/config/api_config.dart';
+import '../../core/offline/api_cache.dart';
+import '../../core/offline/network_errors.dart';
+
+export '../../core/offline/network_errors.dart';
 import 'domain/chat_message.dart';
-
-/// The server could not be reached (no internet, server down, wrong Wi-Fi).
-/// Messages that fail like this are queued and sent later.
-class OfflineException implements Exception {
-  const OfflineException();
-
-  @override
-  String toString() => "Exception: You're offline. Your message will be sent when you're back online.";
-}
 
 /// The server answered but refused the request.
 class ChatRequestException implements Exception {
@@ -31,10 +26,6 @@ class ChatRequestException implements Exception {
   @override
   String toString() => 'Exception: $message';
 }
-
-/// True for errors that mean "can't reach the server".
-bool isNetworkError(Object e) =>
-    e is OfflineException || e is SocketException || e is http.ClientException || e is TimeoutException;
 
 class ChatService {
   ChatService({http.Client? client}) : _client = client ?? http.Client();
@@ -81,15 +72,13 @@ class ChatService {
     required int conversationId,
     int limit = 10,
     int offset = 0,
+    bool cacheOnly = false,
   }) async {
     final uri = Uri.parse(
       '${ApiConfig.baseUrl}${ApiConfig.listMessagesPath}?conversation_id=$conversationId&limit=$limit&offset=$offset',
     );
 
-    final response = await _client.get(
-      uri,
-      headers: _headers(accessToken),
-    );
+    final response = await ApiCache.instance.get(uri, headers: _headers(accessToken), cacheOnly: cacheOnly);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
       final body = jsonDecode(response.body) as List<dynamic>;

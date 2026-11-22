@@ -25,6 +25,9 @@ String formatAgo(DateTime value) {
   return formatShortDate(value);
 }
 
+/// "Sat, 7 Nov" (adds the year when it is not this year).
+String formatDayDate(DateTime value) => '${_weekdays[value.weekday - 1]}, ${formatShortDate(value)}';
+
 /// Monday = 0 … Sunday = 6 → "Every day", "Weekdays", "Mon, Wed, Fri".
 String formatRepeatDays(List<int> days) {
   final set = days.toSet();

@@ -7,7 +7,9 @@ import 'package:record/record.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../chat_service.dart';
 import '../../data/audio_cache_service.dart';
@@ -19,6 +21,8 @@ import '../widgets/waiting_bubble.dart';
 import '../../../../core/utils/item_status.dart';
 import '../../../../core/widgets/status_chip.dart';
 import '../../../care/care_service.dart';
+import '../../../care/presentation/widgets/reminder_dialog.dart';
+import '../../../notifications/notification_service.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -57,6 +61,9 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _hasMore = true;
   String? _pendingTextMessage;
   String? _error;
+
+  /// The server could not be reached: the messages shown are the saved ones.
+  bool _offline = false;
   List<ChatMessage> _messages = const [];
   int? _playingAudioMessageId;
   Timer? _recordTicker;
@@ -87,7 +94,15 @@ class _ChatScreenState extends State<ChatScreen> {
     _queue.lastError.addListener(_onQueueError);
     _queueSentSub = _queue.onSent.listen((_) {
       if (mounted) _refreshMessages();
+      _syncReminders();
     });
+  }
+
+  /// A memory like "call mom every sunday at 5PM" also creates a reminder on the server:
+  /// reload Home's reminders and re-plan the phone's alarms.
+  void _syncReminders() {
+    careReminderChanges.value++;
+    unawaited(UpcomingNotificationService.instance.sync(widget.tokens));
   }
 
   void _onQueueChanged() {
@@ -164,27 +179,35 @@ class _ChatScreenState extends State<ChatScreen> {
     });
 
     try {
-      final messages = await _chatService.getMessages(
-        accessToken: widget.tokens.accessToken,
-        conversationId: _conversationId!,
-        limit: _pageSize,
-        offset: reset ? 0 : _messages.length,
+      final offset = reset ? 0 : _messages.length;
+      // saved messages show straight away (and while offline), then the server's replace them
+      final offline = await loadCachedThenFresh<List<ChatMessage>>(
+        fetch: ({required cacheOnly}) => _chatService.getMessages(
+          accessToken: widget.tokens.accessToken,
+          conversationId: _conversationId!,
+          limit: _pageSize,
+          offset: offset,
+          cacheOnly: cacheOnly,
+        ),
+        onData: (messages, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            if (reset) {
+              _messages = messages;
+              _isLoading = false;
+            } else {
+              final fresh = {for (final m in messages) m.id: m};
+              final existingIds = _messages.map((m) => m.id).toSet();
+              _messages = [
+                for (final m in _messages) fresh[m.id] ?? m,
+                ...messages.where((m) => !existingIds.contains(m.id)),
+              ];
+            }
+            _hasMore = messages.length == _pageSize;
+          });
+        },
       );
-
-      if (mounted) {
-        setState(() {
-          if (reset) {
-            _messages = messages;
-          } else {
-            final existingIds = _messages.map((message) => message.id).toSet();
-            _messages = [
-              ..._messages,
-              ...messages.where((message) => !existingIds.contains(message.id)),
-            ];
-          }
-          _hasMore = messages.length == _pageSize;
-        });
-      }
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -447,6 +470,7 @@ class _ChatScreenState extends State<ChatScreen> {
         operation: _selectedOperation,
       );
       await _refreshMessages();
+      _syncReminders();
     } on OfflineException {
       await _queue.addText(conversationId: _conversationId!, operation: _selectedOperation, text: text);
     } catch (e) {
@@ -588,6 +612,7 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
       await _refreshMessages();
+      _syncReminders();
     } catch (e) {
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -758,6 +783,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ],
           ),
+          if (_offline) OfflineBanner(hasData: _messages.isNotEmpty, onRetry: _refreshMessages),
           if (_error != null)
             ErrorBanner(message: _error!, onClose: () => setState(() => _error = null)),
           Expanded(

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/api_config.dart';
+import '../../core/offline/api_cache.dart';
 
 /// The signed-in account, from GET /users/me.
 class UserProfile {
@@ -51,9 +52,9 @@ class SettingsService {
 
   final http.Client _client;
 
-  Future<UserProfile> getMe({required String accessToken}) async {
+  Future<UserProfile> getMe({required String accessToken, bool cacheOnly = false}) async {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.mePath}');
-    final response = await _client.get(uri, headers: _headers(accessToken));
+    final response = await ApiCache.instance.get(uri, headers: _headers(accessToken), cacheOnly: cacheOnly);
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return UserProfile.fromJson(jsonDecode(response.body) as Map<String, dynamic>);

@@ -41,7 +41,10 @@ class _PatientShellState extends State<PatientShell> {
   @override
   void initState() {
     super.initState();
-    SettingsService().getMe(accessToken: widget.tokens.accessToken).then((me) {
+    final settings = SettingsService();
+    final token = widget.tokens.accessToken;
+    // offline: fall back to the saved profile
+    settings.getMe(accessToken: token).catchError((_) => settings.getMe(accessToken: token, cacheOnly: true)).then((me) {
       if (mounted) setState(() => _myUserId = me.id);
     }).catchError((_) {});
   }
@@ -54,7 +57,7 @@ class _PatientShellState extends State<PatientShell> {
 
   Future<void> _newReminder() async {
     final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => AddReminderScreen(tokens: widget.tokens, patient: widget.link)),
+      MaterialPageRoute(builder: (_) => AddReminderScreen(tokens: widget.tokens, patientId: widget.link.userId, patientName: widget.link.name)),
     );
     if (saved == true) {
       _changes.value++;

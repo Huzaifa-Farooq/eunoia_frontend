@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/api_config.dart';
+import '../../core/offline/api_cache.dart';
 import '../auth/email_code.dart';
 import '../../core/utils/server_time.dart';
 import '../timeline/timeline_service.dart';
@@ -180,8 +181,8 @@ class CareService {
 
   // ── Patient space ─────────────────────────────────────────────────────────
 
-  Future<PatientOverview> getOverview({required String accessToken, required int patientId}) async {
-    final body = await _get(accessToken, '${ApiConfig.carePatientPath(patientId)}/overview');
+  Future<PatientOverview> getOverview({required String accessToken, required int patientId, bool cacheOnly = false}) async {
+    final body = await _get(accessToken, '${ApiConfig.carePatientPath(patientId)}/overview', cacheOnly: cacheOnly);
     return PatientOverview.fromJson(body as Map<String, dynamic>);
   }
 
@@ -190,8 +191,13 @@ class CareService {
     required int patientId,
     int limit = 20,
     int offset = 0,
+    bool cacheOnly = false,
   }) async {
-    final body = await _get(accessToken, '${ApiConfig.carePatientPath(patientId)}/memories?limit=$limit&offset=$offset');
+    final body = await _get(
+      accessToken,
+      '${ApiConfig.carePatientPath(patientId)}/memories?limit=$limit&offset=$offset',
+      cacheOnly: cacheOnly,
+    );
     return (body as List<dynamic>).map((e) => MemoryEntry.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -239,30 +245,42 @@ class CareService {
     required ReportPeriod period,
     int offset = 0,
     int? patientId,
+    bool cacheOnly = false,
   }) async {
     final query = 'period=${period.name}&offset=$offset${patientId == null ? '' : '&patient_id=$patientId'}';
-    final body = await _get(accessToken, '${ApiConfig.reportsPath}?$query');
+    final body = await _get(accessToken, '${ApiConfig.reportsPath}?$query', cacheOnly: cacheOnly);
     return ProgressReport.fromJson(body as Map<String, dynamic>);
   }
 
   // ── Reminders ─────────────────────────────────────────────────────────────
 
-  Future<List<CareReminder>> listReminders({required String accessToken, int? patientId}) async {
+  Future<List<CareReminder>> listReminders({required String accessToken, int? patientId, bool cacheOnly = false}) async {
     final query = patientId == null ? '' : '?patient_id=$patientId';
-    final body = await _get(accessToken, '${ApiConfig.remindersPrefix}/$query');
+    final body = await _get(accessToken, '${ApiConfig.remindersPrefix}/$query', cacheOnly: cacheOnly);
     return (body as List<dynamic>).map((e) => CareReminder.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   /// One day's reminders with their status for that day (today if [day] is null).
-  Future<List<ReminderOccurrence>> getSchedule({required String accessToken, int? patientId, DateTime? day}) async {
+  Future<List<ReminderOccurrence>> getSchedule({
+    required String accessToken,
+    int? patientId,
+    DateTime? day,
+    bool cacheOnly = false,
+  }) async {
     String two(int v) => v.toString().padLeft(2, '0');
     final params = [
       if (patientId != null) 'patient_id=$patientId',
       if (day != null) 'day=${day.year}-${two(day.month)}-${two(day.day)}',
     ];
     final query = params.isEmpty ? '' : '?${params.join('&')}';
-    final body = await _get(accessToken, '${ApiConfig.reminderSchedulePath}$query');
-    return (body as List<dynamic>).map((e) => ReminderOccurrence.fromJson(e as Map<String, dynamic>)).toList();
+    final body = await _get(accessToken, '${ApiConfig.reminderSchedulePath}$query', cacheOnly: cacheOnly);
+    final all = (body as List<dynamic>).map((e) => ReminderOccurrence.fromJson(e as Map<String, dynamic>)).toList();
+    if (!cacheOnly || day != null) return all;
+    // a saved "today" may be from an earlier day: keep only today's occurrences
+    final now = DateTime.now();
+    return all
+        .where((o) => o.scheduledFor.year == now.year && o.scheduledFor.month == now.month && o.scheduledFor.day == now.day)
+        .toList();
   }
 
   Future<CareReminder> createReminder({
@@ -273,6 +291,7 @@ class CareService {
     required int hour,
     required int minute,
     required List<int> repeatDays,
+    DateTime? scheduledDate,
     required bool requiresConfirmation,
     required bool alertIfMissed,
     required int alertAfterMinutes,
@@ -284,6 +303,8 @@ class CareService {
       'details': details,
       'time_of_day': '${two(hour)}:${two(minute)}:00',
       'repeat_days': repeatDays,
+      if (scheduledDate != null)
+        'scheduled_date': '${scheduledDate.year}-${two(scheduledDate.month)}-${two(scheduledDate.day)}',
       'requires_confirmation': requiresConfirmation,
       'alert_if_missed': alertIfMissed,
       'alert_after_minutes': alertAfterMinutes,
@@ -301,8 +322,13 @@ class CareService {
     required String accessToken,
     required int patientId,
     bool onlyOpen = false,
+    bool cacheOnly = false,
   }) async {
-    final body = await _get(accessToken, '${ApiConfig.alertsPrefix}/?patient_id=$patientId&only_open=$onlyOpen');
+    final body = await _get(
+      accessToken,
+      '${ApiConfig.alertsPrefix}/?patient_id=$patientId&only_open=$onlyOpen',
+      cacheOnly: cacheOnly,
+    );
     return (body as List<dynamic>).map((e) => CareAlert.fromJson(e as Map<String, dynamic>)).toList();
   }
 
@@ -313,8 +339,13 @@ class CareService {
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
-  Future<dynamic> _get(String accessToken, String path) async {
-    final response = await _client.get(Uri.parse('${ApiConfig.baseUrl}$path'), headers: _headers(accessToken));
+  /// GETs go through [ApiCache]: the answer is saved for offline use, and [cacheOnly] reads it back.
+  Future<dynamic> _get(String accessToken, String path, {bool cacheOnly = false}) async {
+    final response = await ApiCache.instance.get(
+      Uri.parse('${ApiConfig.baseUrl}$path'),
+      headers: _headers(accessToken),
+      cacheOnly: cacheOnly,
+    );
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return jsonDecode(response.body);
     }

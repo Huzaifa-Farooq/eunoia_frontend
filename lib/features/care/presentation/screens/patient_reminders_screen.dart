@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
-import '../../../../core/theme/brand_colors.dart';
-import '../../../../core/utils/format.dart';
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../care_service.dart';
 import '../../domain/care_models.dart';
 import '../widgets/care_widgets.dart';
 import 'patient_shell.dart';
 
-/// Today's schedule and every repeating reminder, with add and delete.
+/// Today's schedule and every reminder this caretaker set for the patient, with add and delete.
 class PatientRemindersScreen extends StatefulWidget {
   const PatientRemindersScreen({
     super.key,
@@ -37,6 +37,9 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
   bool _isLoading = true;
   String? _error;
 
+  /// The server could not be reached: the reminders shown are the saved ones.
+  bool _offline = false;
+
   int get _patientId => widget.header.link.userId;
 
   @override
@@ -59,15 +62,22 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
     });
     try {
       final token = widget.tokens.accessToken;
-      final results = await Future.wait([
-        _careService.getSchedule(accessToken: token, patientId: _patientId),
-        _careService.listReminders(accessToken: token, patientId: _patientId),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _today = results[0] as List<ReminderOccurrence>;
-        _reminders = results[1] as List<CareReminder>;
-      });
+      // saved reminders show straight away (and while offline), then the server's replace them
+      final offline = await loadCachedThenFresh<(List<ReminderOccurrence>, List<CareReminder>)>(
+        fetch: ({required cacheOnly}) async => (
+          await _careService.getSchedule(accessToken: token, patientId: _patientId, cacheOnly: cacheOnly),
+          await _careService.listReminders(accessToken: token, patientId: _patientId, cacheOnly: cacheOnly),
+        ),
+        onData: (data, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _today = data.$1;
+            _reminders = data.$2;
+            _isLoading = false;
+          });
+        },
+      );
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -102,6 +112,12 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
           padding: EdgeInsets.only(bottom: navClearance(context)),
           children: [
             PatientPageHeader(data: widget.header, title: 'Reminders'),
+            if (_offline)
+              OfflineBanner(
+                hasData: _reminders.isNotEmpty,
+                onRetry: _load,
+                margin: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              ),
             if (_error != null) ErrorBanner(message: _error!, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -133,59 +149,7 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
                 ),
               ),
               const CareSectionTitle('All reminders'),
-              ..._reminders.map(
-                (r) => Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                  child: AuroraCard(
-                    radius: 18,
-                    padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 54,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(color: BrandColors.blueSoft, borderRadius: BorderRadius.circular(14)),
-                          child: Column(
-                            children: [
-                              FittedBox(
-                                child: Text(formatClock(r.hour, r.minute).split(' ').first,
-                                    style: AppText.heading(16, color: BrandColors.blue)),
-                              ),
-                              Text(r.hour >= 12 ? 'PM' : 'AM',
-                                  style: AppText.text(10.5, weight: FontWeight.w800, color: BrandColors.blue)),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(r.title, style: AppText.text(15, weight: FontWeight.w700)),
-                              if (r.details != null && r.details!.isNotEmpty)
-                                Text(r.details!, style: AppText.muted(12.5)),
-                              const SizedBox(height: 4),
-                              Text(
-                                [
-                                  formatRepeatDays(r.repeatDays),
-                                  if (r.requiresConfirmation) 'asks to confirm',
-                                  if (r.alertIfMissed) 'alert after ${r.alertAfterMinutes} min',
-                                ].join(' · '),
-                                style: AppText.muted(12),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Delete',
-                          onPressed: () => _delete(r),
-                          icon: const Icon(Icons.delete_outline_rounded, color: BrandColors.danger),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+              ..._reminders.map((r) => ReminderSetupCard(reminder: r, onDelete: () => _delete(r))),
             ],
           ],
         ),
