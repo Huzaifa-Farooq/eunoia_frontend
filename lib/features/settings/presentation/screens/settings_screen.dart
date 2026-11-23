@@ -292,7 +292,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: 'Every night at 12:00 AM · reminders and their status, as Excel',
                     trailing: Switch(
                       value: profile.emailDailyReport,
-                      activeThumbColor: BrandColors.onAccent,
                       activeTrackColor: BrandColors.blue,
                       onChanged: _savingReports ? null : (v) => _setReportEmails(daily: v),
                     ),
@@ -305,7 +304,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: 'Mondays at 12:00 AM · the week before',
                     trailing: Switch(
                       value: profile.emailWeeklyReport,
-                      activeThumbColor: BrandColors.onAccent,
                       activeTrackColor: BrandColors.blue,
                       onChanged: _savingReports ? null : (v) => _setReportEmails(weekly: v),
                     ),
