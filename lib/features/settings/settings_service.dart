@@ -93,9 +93,14 @@ class SettingsService {
   }
 
   /// Emails the report right now. Returns the address it went to.
-  Future<String> sendTestReport({required String accessToken, String period = 'daily'}) async {
+  Future<String> sendTestReport({required String accessToken, String period = 'daily', DateTime? date}) async {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.sendTestReportPath}');
-    final response = await _client.post(uri, headers: _headers(accessToken), body: jsonEncode({'period': period}));
+    final response = await _client.post(uri, headers: _headers(accessToken), body: jsonEncode({
+        'period': period,
+        if (date != null)
+          'date': '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+      }),
+    );
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return ((jsonDecode(response.body) as Map<String, dynamic>)['email'] as String?) ?? '';
     }

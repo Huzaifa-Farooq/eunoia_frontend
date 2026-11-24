@@ -10,6 +10,7 @@ import 'core/offline/api_cache.dart';
 import 'core/settings/app_preferences.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/brand_colors.dart';
+import 'core/widgets/refresh_bar.dart';
 import 'core/widgets/aurora.dart';
 import 'features/auth/auth_service.dart';
 import 'features/auth/presentation/screens/auth_screen.dart';
@@ -170,7 +171,12 @@ class _MyAppState extends State<MyApp> {
         valueListenable: AppPreferences.instance.textSize,
         builder: (context, size, _) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(size.scale)),
-          child: child!,
+          child: Stack(
+            children: [
+              child!,
+              const Positioned(top: 0, left: 0, right: 0, child: RefreshBar()),
+            ],
+          ),
         ),
       ),
       home: _tokens == null

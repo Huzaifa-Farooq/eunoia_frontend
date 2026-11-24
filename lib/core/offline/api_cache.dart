@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:path_provider/path_provider.dart';
@@ -26,6 +28,9 @@ class ApiCache {
   );
   static const Duration _requestTimeout = Duration(seconds: 30);
 
+  /// How many server requests are in flight; the app shows a small "refreshing" bar while > 0.
+  final ValueNotifier<int> pending = ValueNotifier<int>(0);
+
   final Map<String, _Entry> _memory = {};
   Directory? _dir;
 
@@ -41,11 +46,14 @@ class ApiCache {
     }
 
     final http.Response response;
+    pending.value++;
     try {
       response = await _client.get(uri, headers: headers).timeout(_requestTimeout);
     } catch (e) {
       if (isNetworkError(e)) throw const OfflineException();
       rethrow;
+    } finally {
+      pending.value--;
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       await _write(key, response.body);

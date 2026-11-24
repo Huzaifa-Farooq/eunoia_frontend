@@ -125,9 +125,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _sendTestReport() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: now.subtract(const Duration(days: 1)),
+      firstDate: DateTime(now.year - 1),
+      lastDate: now,
+      helpText: 'Report for which day?',
+      confirmText: 'Send report',
+    );
+    if (date == null || !mounted) return;
     setState(() => _sendingTest = true);
     try {
-      final email = await _settingsService.sendTestReport(accessToken: widget.tokens.accessToken);
+      final email = await _settingsService.sendTestReport(accessToken: widget.tokens.accessToken, date: date);
       if (mounted) _showSnack('Report sent to $email');
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
