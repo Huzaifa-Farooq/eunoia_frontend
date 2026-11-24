@@ -93,12 +93,18 @@ class SettingsService {
   }
 
   /// Emails the report right now. Returns the address it went to.
-  Future<String> sendTestReport({required String accessToken, String period = 'daily', DateTime? date}) async {
+  /// With [endDate] set, the report covers [date]..[endDate] instead of a single day.
+  Future<String> sendTestReport({
+    required String accessToken,
+    String period = 'daily',
+    DateTime? date,
+    DateTime? endDate,
+  }) async {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.sendTestReportPath}');
     final response = await _client.post(uri, headers: _headers(accessToken), body: jsonEncode({
         'period': period,
-        if (date != null)
-          'date': '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}',
+        if (date != null) 'date': _isoDate(date),
+        if (endDate != null) 'end_date': _isoDate(endDate),
       }),
     );
     if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -106,6 +112,9 @@ class SettingsService {
     }
     throw Exception(_extractErrorMessage(response));
   }
+
+  static String _isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<void> changePassword({
     required String accessToken,

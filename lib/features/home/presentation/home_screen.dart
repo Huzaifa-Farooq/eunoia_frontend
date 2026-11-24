@@ -25,7 +25,11 @@ class HomeScreen extends StatefulWidget {
     this.conversationId,
     required this.onLogout,
     required this.onOpenAccounts,
+    this.opened,
   });
+
+  /// Fires each time this tab is opened: the page then asks the server for the latest.
+  final Listenable? opened;
 
   final AuthTokens tokens;
 
@@ -44,6 +48,10 @@ class _HomeScreenState extends State<HomeScreen> {
   final CareService _careService = CareService();
   late final AudioPlayer _audioPlayer;
   bool _isLoading = true;
+
+  /// Asking the server for the latest; what is on screen meanwhile is the saved data.
+  bool _refreshing = false;
+  bool _loaded = false;
   bool _isPlayingAudio = false;
   int? _playingAudioMessageId;
   String? _error;
@@ -74,18 +82,25 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadUpcomingTasks();
     _audioCacheService.initialize();
     careReminderChanges.addListener(_loadReminders);
+    widget.opened?.addListener(_onOpened);
+  }
+
+  void _onOpened() {
+    if (!_refreshing) _loadUpcomingTasks();
   }
 
   @override
   void dispose() {
     careReminderChanges.removeListener(_loadReminders);
+    widget.opened?.removeListener(_onOpened);
     _audioPlayer.dispose();
     super.dispose();
   }
 
   Future<void> _loadUpcomingTasks() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = !_loaded; // the skeleton is only for the very first load
+      _refreshing = true;
       _error = null;
     });
 
@@ -113,6 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
           setState(() {
             _upcomingTasks = _upcomingFrom(messages);
             _isLoading = false;
+            _loaded = true;
           });
         },
       );
@@ -130,6 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) {
         setState(() {
           _isLoading = false;
+          _refreshing = false;
         });
       }
     }
@@ -328,6 +345,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   '${_weekdaysLong[now.weekday - 1].toUpperCase()} · ${now.day} ${_months[now.month - 1].toUpperCase()}',
               title: _greeting(),
               titleSize: 20,
+              updating: _refreshing && !_isLoading,
               subtitle: Text(
                 firstName,
                 maxLines: 1,
@@ -349,7 +367,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 SquareIconButton(
                   icon: Icons.refresh_rounded,
                   tooltip: 'Refresh',
-                  onPressed: _isLoading ? null : _loadUpcomingTasks,
+                  onPressed: _refreshing ? null : _loadUpcomingTasks,
                 ),
               ],
             ),

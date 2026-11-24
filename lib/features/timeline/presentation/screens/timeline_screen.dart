@@ -18,7 +18,11 @@ class TimelineScreen extends StatefulWidget {
     super.key,
     required this.tokens,
     required this.conversationId,
+    this.opened,
   });
+
+  /// Fires each time this tab is opened: the page then asks the server for the latest.
+  final Listenable? opened;
 
   final AuthTokens tokens;
   final int? conversationId;
@@ -38,6 +42,10 @@ class _TimelineScreenState extends State<TimelineScreen> {
 
   int? _conversationId;
   bool _isLoading = true;
+
+  /// Asking the server for the latest; what is on screen meanwhile is the saved data.
+  bool _refreshing = false;
+  bool _loaded = false;
   bool _isLoadingMore = false;
   bool _hasMore = true;
   String? _error;
@@ -63,10 +71,16 @@ class _TimelineScreenState extends State<TimelineScreen> {
     _audioCacheService.initialize();
     _conversationId = widget.conversationId;
     _bootstrap();
+    widget.opened?.addListener(_onOpened);
+  }
+
+  void _onOpened() {
+    if (!_refreshing && !_isLoadingMore) _loadMemories(reset: true);
   }
 
   @override
   void dispose() {
+    widget.opened?.removeListener(_onOpened);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _audioPlayer.dispose();
@@ -106,7 +120,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
 
     setState(() {
       if (reset) {
-        _isLoading = true;
+        _isLoading = !_loaded; // the skeleton is only for the very first load
+        _refreshing = true;
       } else {
         _isLoadingMore = true;
       }
@@ -131,6 +146,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
               _allMemories = fetched;
               if (!fromCache) _expandedId = null;
               _isLoading = false;
+              _loaded = true;
             } else {
               final fresh = {for (final m in fetched) m.id: m};
               final existingIds = _allMemories.map((e) => e.id).toSet();
@@ -155,6 +171,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
         setState(() {
           _isLoading = false;
           _isLoadingMore = false;
+          if (reset) _refreshing = false;
         });
       }
     }
@@ -249,11 +266,12 @@ class _TimelineScreenState extends State<TimelineScreen> {
             eyebrow: eyebrow,
             title: 'Timeline',
             titleSize: 28,
+            updating: _refreshing && !_isLoading,
             actions: [
               SquareIconButton(
                 icon: Icons.refresh_rounded,
                 tooltip: 'Refresh',
-                onPressed: _isLoading ? null : () => _loadMemories(reset: true),
+                onPressed: _refreshing ? null : () => _loadMemories(reset: true),
               ),
             ],
           ),

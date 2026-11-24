@@ -29,6 +29,10 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
   List<CareAlert> _alerts = const [];
   bool _onlyOpen = true;
   bool _isLoading = true;
+
+  /// Asking the server for the latest; what is on screen meanwhile is the saved data.
+  bool _refreshing = false;
+  bool _loaded = false;
   String? _error;
 
   /// The server could not be reached: what is shown is the saved data.
@@ -49,7 +53,8 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
 
   Future<void> _load() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = !_loaded; // the skeleton is only for the very first load
+      _refreshing = true;
       _error = null;
     });
     try {
@@ -66,6 +71,7 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
           setState(() {
             _alerts = data;
             _isLoading = false;
+            _loaded = true;
           });
         },
       );
@@ -73,7 +79,12 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _refreshing = false;
+        });
+      }
     }
   }
 
@@ -95,7 +106,7 @@ class _PatientAlertsScreenState extends State<PatientAlertsScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(bottom: navClearance(context)),
           children: [
-            PatientPageHeader(data: widget.header, title: 'Alerts'),
+            PatientPageHeader(data: widget.header, title: 'Alerts', updating: _refreshing && !_isLoading),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Row(

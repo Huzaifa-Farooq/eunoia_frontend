@@ -35,6 +35,10 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
   List<ReminderOccurrence> _today = const [];
   List<CareReminder> _reminders = const [];
   bool _isLoading = true;
+
+  /// Asking the server for the latest; what is on screen meanwhile is the saved data.
+  bool _refreshing = false;
+  bool _loaded = false;
   String? _error;
 
   /// The server could not be reached: the reminders shown are the saved ones.
@@ -57,7 +61,8 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
 
   Future<void> _load() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = !_loaded; // the skeleton is only for the very first load
+      _refreshing = true;
       _error = null;
     });
     try {
@@ -74,6 +79,7 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
             _today = data.$1;
             _reminders = data.$2;
             _isLoading = false;
+            _loaded = true;
           });
         },
       );
@@ -81,7 +87,12 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _refreshing = false;
+        });
+      }
     }
   }
 
@@ -111,7 +122,7 @@ class _PatientRemindersScreenState extends State<PatientRemindersScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(bottom: navClearance(context)),
           children: [
-            PatientPageHeader(data: widget.header, title: 'Reminders'),
+            PatientPageHeader(data: widget.header, title: 'Reminders', updating: _refreshing && !_isLoading),
             if (_offline)
               OfflineBanner(
                 hasData: _reminders.isNotEmpty,

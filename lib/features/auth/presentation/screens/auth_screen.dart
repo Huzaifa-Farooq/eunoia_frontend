@@ -5,6 +5,7 @@ import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/widgets/aurora.dart';
 import '../../auth_service.dart';
 import '../../email_code.dart';
+import '../reset_password_sheet.dart';
 import '../verify_code_sheet.dart';
 
 enum AuthMode { login, signup }
@@ -53,10 +54,17 @@ class _AuthScreenState extends State<AuthScreen> {
     });
   }
 
-  void _onForgotPassword() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Forgot password flow is not implemented yet.')),
+  /// Emailed code + new password; signs in once the password is changed.
+  Future<void> _onForgotPassword() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final tokens = await showResetPasswordFlow(
+      context: context,
+      authService: widget.authService,
+      initialEmail: _emailController.text.trim(),
     );
+    if (tokens == null) return;
+    messenger.showSnackBar(const SnackBar(content: Text("Password changed. You're signed in.")));
+    await widget.onLoggedIn(tokens, _rememberMe);
   }
 
   Future<void> _submit() async {
@@ -268,7 +276,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           Text('Remember me', style: AppText.muted(13.5)),
                           const Spacer(),
                           TextButton(
-                            onPressed: _onForgotPassword,
+                            onPressed: _isLoading ? null : _onForgotPassword,
                             child: Text('Forgot password?', style: AppText.text(13.5, weight: FontWeight.w700, color: BrandColors.blue)),
                           ),
                         ],

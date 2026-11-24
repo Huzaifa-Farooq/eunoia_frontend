@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../../care/care_service.dart';
 import '../widgets/care_person_card.dart';
@@ -23,6 +25,10 @@ class _PeopleICareForScreenState extends State<PeopleICareForScreen> {
 
   List<CareLink> _patients = const [];
   bool _isLoading = true;
+  bool _loaded = false;
+
+  /// The server could not be reached: the people shown are the saved ones.
+  bool _offline = false;
   String? _error;
 
   @override
@@ -37,8 +43,19 @@ class _PeopleICareForScreenState extends State<PeopleICareForScreen> {
       _error = null;
     });
     try {
-      final patients = await _careService.listPatients(accessToken: widget.tokens.accessToken);
-      if (mounted) setState(() => _patients = patients);
+      // saved people show straight away (and while offline), then the server's replace them
+      final offline = await loadCachedThenFresh<List<CareLink>>(
+        fetch: ({required cacheOnly}) =>
+            _careService.listPatients(accessToken: widget.tokens.accessToken, cacheOnly: cacheOnly),
+        onData: (patients, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _patients = patients;
+            _loaded = true;
+          });
+        },
+      );
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -83,6 +100,7 @@ class _PeopleICareForScreenState extends State<PeopleICareForScreen> {
             PageHeader(
               title: 'People I care for',
               titleSize: 22,
+              updating: _isLoading && _loaded,
               leading: SquareIconButton(
                 icon: Icons.arrow_back_rounded,
                 tooltip: 'Back',
@@ -95,7 +113,9 @@ class _PeopleICareForScreenState extends State<PeopleICareForScreen> {
                 margin: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 onClose: () => setState(() => _error = null),
               ),
-            if (_isLoading)
+            if (_offline && !_isLoading)
+              OfflineBanner(hasData: _loaded, onRetry: _loadPatients, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
+            if (_isLoading && !_loaded)
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 20),
                 child: SkeletonBox(height: 74, radius: 20),

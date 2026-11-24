@@ -143,6 +143,36 @@ class AuthService {
     throw Exception(_extractErrorMessage(response));
   }
 
+  /// Forgot password, step 1: emails a 6-digit code to the account's address.
+  Future<CodeChallenge> forgotPassword(String email) async {
+    final response = await _client.post(
+      Uri.parse('${ApiConfig.baseUrl}${ApiConfig.forgotPasswordPath}'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return CodeChallenge.tryParse(jsonDecode(response.body) as Map<String, dynamic>)!;
+    }
+    throw Exception(_extractErrorMessage(response));
+  }
+
+  /// Forgot password, step 2: the emailed code plus the new password. Signs in.
+  Future<AuthTokens> resetPassword({
+    required String verificationToken,
+    required String code,
+    required String newPassword,
+  }) async {
+    final response = await _client.post(
+      Uri.parse('${ApiConfig.baseUrl}${ApiConfig.resetPasswordPath}'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'verification_token': verificationToken, 'code': code, 'new_password': newPassword}),
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return _tokensFrom(jsonDecode(response.body) as Map<String, dynamic>);
+    }
+    throw Exception(_extractErrorMessage(response));
+  }
+
   AuthTokens _tokensFrom(Map<String, dynamic> decoded) => AuthTokens(
         accessToken: decoded['access_token'] as String,
         refreshToken: decoded['refresh_token'] as String,

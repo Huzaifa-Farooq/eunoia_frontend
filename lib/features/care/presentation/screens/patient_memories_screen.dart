@@ -34,6 +34,10 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
 
   List<MemoryEntry> _memories = const [];
   bool _isLoading = true;
+
+  /// Asking the server for the latest; what is on screen meanwhile is the saved data.
+  bool _refreshing = false;
+  bool _loaded = false;
   String? _error;
 
   /// The server could not be reached: what is shown is the saved data.
@@ -54,7 +58,8 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
 
   Future<void> _load() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = !_loaded; // the skeleton is only for the very first load
+      _refreshing = true;
       _error = null;
     });
     try {
@@ -71,6 +76,7 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
           setState(() {
             _memories = data;
             _isLoading = false;
+            _loaded = true;
           });
         },
       );
@@ -78,7 +84,12 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _refreshing = false;
+        });
+      }
     }
   }
 
@@ -110,7 +121,7 @@ class _PatientMemoriesScreenState extends State<PatientMemoriesScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(bottom: navClearance(context)),
           children: [
-            PatientPageHeader(data: widget.header, title: 'Memories'),
+            PatientPageHeader(data: widget.header, title: 'Memories', updating: _refreshing && !_isLoading),
             if (_offline)
               OfflineBanner(hasData: _memories.isNotEmpty, onRetry: _load, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             if (_error != null) ErrorBanner(message: _error!, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),

@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/offline/network_errors.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../../care/care_service.dart';
 import '../widgets/care_person_card.dart';
@@ -25,6 +27,10 @@ class _ShareWithCaretakerScreenState extends State<ShareWithCaretakerScreen> {
   List<CareLink> _caretakers = const [];
   LinkCode? _code;
   bool _isLoading = true;
+  bool _loaded = false;
+
+  /// The server could not be reached: the caretakers shown are the saved ones.
+  bool _offline = false;
   bool _isCreatingCode = false;
   String? _error;
   Timer? _ticker;
@@ -53,11 +59,28 @@ class _ShareWithCaretakerScreenState extends State<ShareWithCaretakerScreen> {
       });
     }
     try {
+      if (!quiet) {
+        // saved caretakers show straight away (and while offline), then the server's replace them
+        try {
+          final saved = await _careService.listCaretakers(accessToken: widget.tokens.accessToken, cacheOnly: true);
+          if (!mounted) return;
+          setState(() {
+            _caretakers = saved;
+            _loaded = true;
+          });
+        } catch (_) {
+          // nothing saved yet
+        }
+      }
       final caretakers = await _careService.listCaretakers(accessToken: widget.tokens.accessToken);
       if (!mounted) return;
 
       final newlyLinked = quiet && caretakers.length > _caretakers.length;
-      setState(() => _caretakers = caretakers);
+      setState(() {
+        _caretakers = caretakers;
+        _loaded = true;
+        _offline = false;
+      });
       if (newlyLinked) {
         // the code has been used, so stop showing it
         _stopCode();
@@ -66,7 +89,12 @@ class _ShareWithCaretakerScreenState extends State<ShareWithCaretakerScreen> {
         );
       }
     } catch (e) {
-      if (mounted && !quiet) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted && !quiet) {
+        setState(() {
+          _offline = isNetworkError(e);
+          if (!_offline) _error = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
     } finally {
       if (mounted && !quiet) setState(() => _isLoading = false);
     }
@@ -193,7 +221,9 @@ class _ShareWithCaretakerScreenState extends State<ShareWithCaretakerScreen> {
               padding: const EdgeInsets.fromLTRB(24, 22, 20, 10),
               child: Text('YOUR CARETAKERS', style: AppText.eyebrow()),
             ),
-            if (_isLoading)
+            if (_offline && !_isLoading)
+              OfflineBanner(hasData: _loaded, onRetry: _loadCaretakers, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
+            if (_isLoading && !_loaded)
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 20),
                 child: SkeletonBox(height: 74, radius: 20),

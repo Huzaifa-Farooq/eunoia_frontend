@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/config/api_config.dart';
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/settings/app_preferences.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/widgets/aurora.dart';
+import '../../../../core/widgets/offline_banner.dart';
 import '../../../auth/auth_service.dart';
 import '../../../care/care_service.dart';
 import '../../../care/presentation/screens/my_reminders_screen.dart';
@@ -24,7 +26,11 @@ class SettingsScreen extends StatefulWidget {
     required this.onOpenAccounts,
     required this.onOpenPatient,
     required this.onAddPatient,
+    this.opened,
   });
+
+  /// Fires each time this tab is opened: the page then asks the server for the latest.
+  final Listenable? opened;
 
   final AuthTokens tokens;
   final VoidCallback onLogout;
@@ -45,7 +51,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int? _patientCount;
   int? _caretakerCount;
   bool _isLoading = true;
+
+  /// The server could not be reached: what is shown is the saved data.
+  bool _offline = false;
   bool _savingReports = false;
+
+  /// Matches the server's longest allowed report range.
+  static const int _maxReportRangeDays = 92;
   bool _sendingTest = false;
   String? _error;
 
@@ -53,6 +65,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _load();
+    widget.opened?.addListener(_onOpened);
+  }
+
+  @override
+  void dispose() {
+    widget.opened?.removeListener(_onOpened);
+    super.dispose();
+  }
+
+  void _onOpened() {
+    if (!_isLoading) _load();
   }
 
   Future<void> _load() async {
@@ -63,16 +86,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     try {
       final token = widget.tokens.accessToken;
-      final profile = await _settingsService.getMe(accessToken: token);
-      final caretakers = await _careService.listCaretakers(accessToken: token);
-      // accounts set up for a patient cannot look after others
-      final patients = profile.isPatient ? const <CareLink>[] : await _careService.listPatients(accessToken: token);
-      if (!mounted) return;
-      setState(() {
-        _profile = profile;
-        _patientCount = patients.length;
-        _caretakerCount = caretakers.length;
-      });
+      // the saved profile shows straight away (and while offline), then the server's replaces it
+      final offline = await loadCachedThenFresh<(UserProfile, List<CareLink>, List<CareLink>)>(
+        fetch: ({required cacheOnly}) async {
+          final profile = await _settingsService.getMe(accessToken: token, cacheOnly: cacheOnly);
+          final caretakers = await _careService.listCaretakers(accessToken: token, cacheOnly: cacheOnly);
+          // accounts set up for a patient cannot look after others
+          final patients = profile.isPatient
+              ? const <CareLink>[]
+              : await _careService.listPatients(accessToken: token, cacheOnly: cacheOnly);
+          return (profile, caretakers, patients);
+        },
+        onData: (data, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _profile = data.$1;
+            _caretakerCount = data.$2.length;
+            _patientCount = data.$3.length;
+          });
+        },
+      );
+      if (mounted) setState(() => _offline = offline);
     } catch (e) {
       if (mounted) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -125,19 +159,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _sendTestReport() async {
-    final now = DateTime.now();
-    final date = await showDatePicker(
+    final useRange = await showAuroraSheet<bool>(
       context: context,
-      initialDate: now.subtract(const Duration(days: 1)),
-      firstDate: DateTime(now.year - 1),
-      lastDate: now,
-      helpText: 'Report for which day?',
-      confirmText: 'Send report',
+      title: 'Send a report now',
+      subtitle: 'Pick one day, or a range of days to cover in one report.',
+      children: [
+        Builder(
+          builder: (sheetContext) => SettingsTile(
+            icon: Icons.today_rounded,
+            iconColor: BrandColors.blue,
+            iconBg: BrandColors.blueSoft,
+            title: 'A single day',
+            subtitle: 'The report for one date',
+            onTap: () => Navigator.of(sheetContext).pop(false),
+          ),
+        ),
+        Builder(
+          builder: (sheetContext) => SettingsTile(
+            icon: Icons.date_range_rounded,
+            iconColor: BrandColors.blue,
+            iconBg: BrandColors.blueSoft,
+            title: 'A date range',
+            subtitle: 'One report from a start date to an end date (up to $_maxReportRangeDays days)',
+            onTap: () => Navigator.of(sheetContext).pop(true),
+          ),
+        ),
+      ],
     );
-    if (date == null || !mounted) return;
+    if (useRange == null || !mounted) return;
+
+    final now = DateTime.now();
+    final yesterday = now.subtract(const Duration(days: 1));
+    DateTime? start;
+    DateTime? end;
+    if (useRange) {
+      final range = await showDateRangePicker(
+        context: context,
+        initialDateRange: DateTimeRange(start: now.subtract(const Duration(days: 7)), end: yesterday),
+        firstDate: DateTime(now.year - 1),
+        lastDate: now,
+        helpText: 'Report for which days?',
+        saveText: 'Send report',
+      );
+      if (range == null || !mounted) return;
+      if (range.end.difference(range.start).inDays >= _maxReportRangeDays) {
+        _showSnack('Pick a range of $_maxReportRangeDays days or fewer');
+        return;
+      }
+      start = range.start;
+      end = range.end;
+    } else {
+      start = await showDatePicker(
+        context: context,
+        initialDate: yesterday,
+        firstDate: DateTime(now.year - 1),
+        lastDate: now,
+        helpText: 'Report for which day?',
+        confirmText: 'Send report',
+      );
+      if (start == null || !mounted) return;
+    }
+
     setState(() => _sendingTest = true);
     try {
-      final email = await _settingsService.sendTestReport(accessToken: widget.tokens.accessToken, date: date);
+      final email = await _settingsService.sendTestReport(
+        accessToken: widget.tokens.accessToken,
+        date: start,
+        endDate: end,
+      );
       if (mounted) _showSnack('Report sent to $email');
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -217,7 +306,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(bottom: navClearance(context)),
           children: [
-            const PageHeader(eyebrow: 'ACCOUNT & PREFERENCES', title: 'Settings', titleSize: 28),
+            PageHeader(
+              eyebrow: 'ACCOUNT & PREFERENCES',
+              title: 'Settings',
+              titleSize: 28,
+              updating: _isLoading && profile != null,
+            ),
+            if (_offline && !_isLoading)
+              OfflineBanner(hasData: profile != null, onRetry: _load, margin: const EdgeInsets.fromLTRB(20, 0, 20, 12)),
             if (_error != null)
               ErrorBanner(
                 message: _error!,
@@ -325,7 +421,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: _sendingTest ? 'Sending…' : 'Send a report now',
                     subtitle: (_patientCount ?? 0) == 0
                         ? 'Add someone you care for to get reports'
-                        : 'Yesterday\'s report to ${profile.email}',
+                        : 'Pick a day or a date range · sent to ${profile.email}',
                     onTap: _sendingTest || (_patientCount ?? 0) == 0 ? null : _sendTestReport,
                   ),
                 ],

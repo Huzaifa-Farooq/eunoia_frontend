@@ -40,6 +40,10 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
 
   PatientOverview? _overview;
   bool _isLoading = true;
+
+  /// Asking the server for the latest; what is on screen meanwhile is the saved data.
+  bool _refreshing = false;
+  bool _loaded = false;
   String? _error;
 
   /// The server could not be reached: what is shown is the saved data.
@@ -60,7 +64,8 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
 
   Future<void> _load() async {
     setState(() {
-      _isLoading = true;
+      _isLoading = !_loaded; // the skeleton is only for the very first load
+      _refreshing = true;
       _error = null;
     });
     try {
@@ -76,6 +81,7 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
           setState(() {
             _overview = data;
             _isLoading = false;
+            _loaded = true;
           });
         },
       );
@@ -83,7 +89,12 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _refreshing = false;
+        });
+      }
     }
   }
 
@@ -102,6 +113,7 @@ class _PatientOverviewScreenState extends State<PatientOverviewScreen> {
             PatientPageHeader(
               data: widget.header,
               title: widget.header.name,
+              updating: _refreshing && !_isLoading,
               subtitle: StatusLine(
                 text: active == null ? 'No activity yet' : 'Active ${formatAgo(active)}',
                 color: active != null && DateTime.now().difference(active).inHours < 6

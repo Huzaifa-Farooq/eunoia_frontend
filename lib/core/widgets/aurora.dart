@@ -81,8 +81,12 @@ class PageHeader extends StatelessWidget {
     this.leading,
     this.actions = const [],
     this.titleSize = 26,
+    this.updating = false,
   });
 
+  /// Saved data is on screen while the latest is being fetched: a thin moving line shows
+  /// under the header (inside its bottom spacing, so nothing on the page shifts).
+  final bool updating;
   final String title;
   final String? eyebrow;
   final Widget? subtitle;
@@ -92,27 +96,59 @@ class PageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-      child: Row(
-        children: [
-          if (leading != null) ...[leading!, const SizedBox(width: 12)],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (eyebrow != null) ...[
-                  Text(eyebrow!, style: AppText.eyebrow()),
-                  const SizedBox(height: 4),
-                ],
-                Text(title, style: AppText.heading(titleSize), maxLines: 2, overflow: TextOverflow.ellipsis),
-                if (subtitle != null) ...[const SizedBox(height: 3), subtitle!],
-              ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          child: Row(
+            children: [
+              if (leading != null) ...[leading!, const SizedBox(width: 12)],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (eyebrow != null) ...[
+                      Text(eyebrow!, style: AppText.eyebrow()),
+                      const SizedBox(height: 4),
+                    ],
+                    Text(title, style: AppText.heading(titleSize), maxLines: 2, overflow: TextOverflow.ellipsis),
+                    if (subtitle != null) ...[const SizedBox(height: 3), subtitle!],
+                  ],
+                ),
+              ),
+              for (final action in actions) ...[const SizedBox(width: 8), action],
+            ],
+          ),
+        ),
+        SizedBox(height: 12, child: updating ? const UpdatingBar() : null),
+      ],
+    );
+  }
+}
+
+/// Thin moving line: the page shows saved data and is asking the server for the latest.
+class UpdatingBar extends StatelessWidget {
+  const UpdatingBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Updating',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Center(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: const LinearProgressIndicator(
+              minHeight: 3,
+              color: BrandColors.blue,
+              backgroundColor: BrandColors.blueSoft,
             ),
           ),
-          for (final action in actions) ...[const SizedBox(width: 8), action],
-        ],
+        ),
       ),
     );
   }

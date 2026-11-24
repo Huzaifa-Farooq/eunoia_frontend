@@ -30,7 +30,11 @@ class ChatScreen extends StatefulWidget {
     required this.tokens,
     required this.conversationId,
     required this.onLogout,
+    this.opened,
   });
+
+  /// Fires each time this tab is opened: the page then asks the server for the latest.
+  final Listenable? opened;
 
   final AuthTokens tokens;
   final int? conversationId;
@@ -53,6 +57,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   int? _conversationId;
   bool _isLoading = true;
+
+  /// Asking the server for the latest; what is on screen meanwhile is the saved data.
+  bool _refreshing = false;
+  bool _loaded = false;
   bool _isSending = false;
   bool _isWaitingForResponse = false;
   bool _isRecording = false;
@@ -89,6 +97,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _scrollController.addListener(_onScroll);
     _conversationId = widget.conversationId;
     _bootstrapChat();
+    widget.opened?.addListener(_onOpened);
     _audioCacheService.initialize();
     _queue.items.addListener(_onQueueChanged);
     _queue.lastError.addListener(_onQueueError);
@@ -96,6 +105,11 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) _refreshMessages();
       _syncReminders();
     });
+  }
+
+  void _onOpened() {
+    if (_refreshing || _isLoadingMore || _isSending || _isWaitingForResponse || _isRecording) return;
+    _refreshMessages();
   }
 
   /// A memory like "call mom every sunday at 5PM" also creates a reminder on the server:
@@ -120,6 +134,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    widget.opened?.removeListener(_onOpened);
     _queue.items.removeListener(_onQueueChanged);
     _queue.lastError.removeListener(_onQueueError);
     _queueSentSub?.cancel();
@@ -171,7 +186,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
     setState(() {
       if (reset) {
-        _isLoading = true;
+        _isLoading = !_loaded; // the spinner is only for the very first load
+        _refreshing = true;
       } else {
         _isLoadingMore = true;
       }
@@ -195,6 +211,7 @@ class _ChatScreenState extends State<ChatScreen> {
             if (reset) {
               _messages = messages;
               _isLoading = false;
+              _loaded = true;
             } else {
               final fresh = {for (final m in messages) m.id: m};
               final existingIds = _messages.map((m) => m.id).toSet();
@@ -219,6 +236,7 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() {
           _isLoading = false;
           _isLoadingMore = false;
+          if (reset) _refreshing = false;
         });
       }
     }
@@ -775,11 +793,12 @@ class _ChatScreenState extends State<ChatScreen> {
           PageHeader(
             title: 'Chat',
             subtitle: StatusLine(text: '${_mode.label} mode'),
+            updating: _refreshing && !_isLoading,
             actions: [
               SquareIconButton(
                 icon: Icons.refresh_rounded,
                 tooltip: 'Refresh',
-                onPressed: _isLoading ? null : _refreshMessages,
+                onPressed: _refreshing ? null : _refreshMessages,
               ),
             ],
           ),

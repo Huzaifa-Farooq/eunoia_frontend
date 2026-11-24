@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:eunoia/features/timeline/presentation/screens/timeline_screen.dart';
 import 'package:eunoia/features/reports/reports_screen.dart';
@@ -15,6 +16,7 @@ import 'core/widgets/aurora.dart';
 import 'features/auth/auth_service.dart';
 import 'features/auth/presentation/screens/auth_screen.dart';
 import 'features/care/care_service.dart';
+import 'features/care/domain/care_models.dart';
 import 'features/care/presentation/widgets/reminder_dialog.dart';
 import 'features/care/presentation/screens/add_patient_screen.dart';
 import 'features/care/presentation/screens/patient_shell.dart';
@@ -66,11 +68,28 @@ class _MyAppState extends State<MyApp> {
   static const String _prefConversationId = 'last_conversation_id';
   /// Only when reopening the app: a server this slow is treated as offline (messages get queued).
   /// Signing in has no limit: creating a new account's conversation can take a while.
-  static const Duration _startupTimeout = Duration(seconds: 20);
+  static const Duration _startupTimeout = Duration(seconds: 8);
 
   Future<void> _restoreRememberedSession() async {
     AuthTokens? restored = await _authService.loadRememberedSession();
     if (!mounted) return;
+
+    // The usual reopen: the access token is still good and the conversation is known. Open
+    // straight onto the saved pages (also offline) and check the session behind them.
+    if (restored != null && !_accessTokenExpired(restored.accessToken)) {
+      final prefs = await SharedPreferences.getInstance();
+      final savedConversation = prefs.getInt(_prefConversationId);
+      if (!mounted) return;
+      if (savedConversation != null) {
+        setState(() {
+          _conversationId = savedConversation;
+          _tokens = restored;
+          _isRestoringSession = false;
+        });
+        unawaited(_checkSessionBehind(restored));
+        return;
+      }
+    }
 
     try {
       if (restored != null) {
@@ -100,10 +119,49 @@ class _MyAppState extends State<MyApp> {
       await _authService.clearSavedSession();
     }
 
+    // Opened signed out ("Remember me" was off, or the session expired): the last user's
+    // reminders must not keep ringing on this phone.
+    if (restored == null) unawaited(UpcomingNotificationService.instance.reset());
+
+    if (!mounted) return;
     setState(() {
       _tokens = restored;
       _isRestoringSession = false;
     });
+  }
+
+  /// Reads the expiry out of the access token (a JWT). Unreadable counts as expired.
+  bool _accessTokenExpired(String accessToken) {
+    try {
+      final parts = accessToken.split('.');
+      final payload = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(parts[1])))) as Map<String, dynamic>;
+      final expires = DateTime.fromMillisecondsSinceEpoch((payload['exp'] as num).toInt() * 1000);
+      return !expires.isAfter(DateTime.now().add(const Duration(minutes: 1)));
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// After opening on saved data: confirm the session with the server. Offline changes nothing;
+  /// a rejected session is renewed once, and signed out only if that is refused too.
+  Future<void> _checkSessionBehind(AuthTokens tokens) async {
+    bool stillThisSession() => mounted && _tokens?.refreshToken == tokens.refreshToken;
+    try {
+      await _ensureConversation(tokens);
+    } catch (e) {
+      if (isNetworkError(e)) return;
+      try {
+        final refreshed = await _authService.refresh(tokens);
+        if (!stillThisSession()) return;
+        await _authService.saveSession(tokens: refreshed, rememberMe: true);
+        await _ensureConversation(refreshed);
+        if (!stillThisSession()) return;
+        setState(() => _tokens = refreshed.copyWith(userName: _tokens!.userName));
+      } catch (e) {
+        if (isNetworkError(e)) return;
+        if (stillThisSession()) _onLoggedOut();
+      }
+    }
   }
 
   Future<void> _ensureConversation(AuthTokens tokens, {Duration? timeout}) async {
@@ -126,6 +184,8 @@ class _MyAppState extends State<MyApp> {
       return;
     }
 
+    // a new sign-in never starts from the previous user's saved conversation
+    await (await SharedPreferences.getInstance()).remove(_prefConversationId);
     await _authService.saveSession(tokens: tokens, rememberMe: rememberMe);
     await _ensureConversation(tokens);
     if (!mounted) return;
@@ -143,7 +203,7 @@ class _MyAppState extends State<MyApp> {
 
   void _onLoggedOut() {
     unawaited(_authService.clearSavedSession());
-    UpcomingNotificationService.instance.reset(); // clear scheduled reminders on logout
+    unawaited(UpcomingNotificationService.instance.reset()); // clear scheduled reminders on logout
     unawaited(MessageQueue.instance.clear()); // unsent messages belong to this user
     unawaited(ApiCache.instance.clear()); // saved pages too
     setState(() {
@@ -214,6 +274,9 @@ class LoggedInShell extends StatefulWidget {
 
 class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserver {
   int _currentIndex = 1;
+
+  /// One per tab, bumped when that tab is opened so its page fetches the latest.
+  final List<ValueNotifier<int>> _tabOpened = List.generate(5, (_) => ValueNotifier<int>(0));
   StreamSubscription<String>? _tapSub;
   Timer? _syncTimer;
   final CareService _careService = CareService();
@@ -233,9 +296,9 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
     // send anything written while offline (also after an app restart)
     MessageQueue.instance.start(widget.tokens);
     // ask for notification permission once, then schedule reminders
-    notifications.requestPermissionOnce().whenComplete(
-      () => notifications.sync(widget.tokens, conversationId: widget.conversationId),
-    );
+    notifications.requestPermissionOnce().whenComplete(() {
+      if (mounted) notifications.sync(widget.tokens, conversationId: widget.conversationId);
+    });
     notifications.consumeLaunchPayload().then((payload) {
       if (payload != null && mounted) {
         _onNotificationTap(payload);
@@ -279,15 +342,20 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
     if (_openReminderKey == key) return true;
     _openReminderKey = key;
     try {
-      final schedule = await _careService.getSchedule(
-        accessToken: widget.tokens.accessToken,
-        day: scheduledFor,
-      );
+      final (schedule, fromServer) = await _scheduleFor(scheduledFor);
       final dayOnly = scheduledFor.hour == 0 && scheduledFor.minute == 0;
       final occurrence = schedule
-          .where((o) => o.reminderId == reminderId && (dayOnly || o.scheduledFor == scheduledFor))
+          .where((o) =>
+              o.reminderId == reminderId &&
+              // a saved "today" list may hold other days; the server's answer is already that day's
+              (dayOnly ? fromServer || DateUtils.isSameDay(o.scheduledFor, scheduledFor) : o.scheduledFor == scheduledFor))
           .firstOrNull;
-      if (occurrence == null || !mounted) return false; // deleted since the alarm was set
+      if (!mounted) return true;
+      if (occurrence == null) {
+        if (fromServer) return false; // deleted since the alarm was set
+        // offline and not in what was saved: it may well still exist, so leave its alarm alone
+        throw Exception("You're offline and this reminder isn't saved on this phone yet.");
+      }
       setState(() {
         _viewing = null;
         _currentIndex = 0;
@@ -305,20 +373,52 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
     }
   }
 
+  /// That day's reminders from the server, or from what was saved when it can't be reached
+  /// (so an alarm still opens its reminder offline). The bool says which.
+  Future<(List<ReminderOccurrence>, bool)> _scheduleFor(DateTime day) async {
+    final token = widget.tokens.accessToken;
+    try {
+      return (await _careService.getSchedule(accessToken: token, day: day), true);
+    } catch (e) {
+      if (!isNetworkError(e)) rethrow;
+    }
+    try {
+      return (await _careService.getSchedule(accessToken: token, day: day, cacheOnly: true), false);
+    } on CacheMiss {
+      // Home saves "today" without a date
+      try {
+        return (await _careService.getSchedule(accessToken: token, cacheOnly: true), false);
+      } on CacheMiss {
+        return (const <ReminderOccurrence>[], false);
+      }
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       careReminderChanges.value++; // Home reloads today's reminders
+      if (_viewing == null) _tabOpened[_currentIndex].value++; // coming back counts as opening the page
       _showRingingReminder();
       MessageQueue.instance.flush();
       UpcomingNotificationService.instance.sync(widget.tokens, conversationId: widget.conversationId);
     }
   }
 
-  void _openHome() => setState(() {
-        _viewing = null;
-        _currentIndex = 0;
-      });
+  void _openHome() {
+    final wasOpen = _viewing == null && _currentIndex == 0;
+    setState(() {
+      _viewing = null;
+      _currentIndex = 0;
+    });
+    if (!wasOpen) _tabOpened[0].value++;
+  }
+
+  void _openTab(int index) {
+    if (index == _currentIndex) return;
+    setState(() => _currentIndex = index);
+    _tabOpened[index].value++;
+  }
 
   /// Instagram-style switcher: you, people you care for, add patient, share.
   Future<void> _openAccounts() async {
@@ -358,6 +458,9 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
     _tapSub?.cancel();
     _syncTimer?.cancel();
     MessageQueue.instance.stop();
+    for (final opened in _tabOpened) {
+      opened.dispose();
+    }
     super.dispose();
   }
 
@@ -380,17 +483,20 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
         conversationId: widget.conversationId,
         onLogout: widget.onLogout,
         onOpenAccounts: _openAccounts,
+        opened: _tabOpened[0],
       ),
       ChatScreen(
         tokens: widget.tokens,
         conversationId: widget.conversationId,
         onLogout: widget.onLogout,
+        opened: _tabOpened[1],
       ),
       TimelineScreen(
         tokens: widget.tokens,
         conversationId: widget.conversationId,
+        opened: _tabOpened[2],
       ),
-      ReportsScreen(tokens: widget.tokens),
+      ReportsScreen(tokens: widget.tokens, opened: _tabOpened[3]),
       SettingsScreen(
         tokens: widget.tokens,
         onLogout: widget.onLogout,
@@ -398,6 +504,7 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
         onOpenAccounts: _openAccounts,
         onOpenPatient: _openPatient,
         onAddPatient: _addPatient,
+        opened: _tabOpened[4],
       ),
     ];
 
@@ -418,7 +525,7 @@ class _LoggedInShellState extends State<LoggedInShell> with WidgetsBindingObserv
               alignment: Alignment.bottomCenter,
               child: FloatingNavBar(
                 currentIndex: _currentIndex,
-                onTap: (index) => setState(() => _currentIndex = index),
+                onTap: _openTab,
                 items: const [
                   (icon: Icons.home_outlined, activeIcon: Icons.home_rounded, label: 'Home'),
                   (icon: Icons.chat_bubble_outline_rounded, activeIcon: Icons.chat_bubble_rounded, label: 'Chat'),

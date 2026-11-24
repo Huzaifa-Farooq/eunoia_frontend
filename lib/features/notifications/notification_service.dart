@@ -77,6 +77,8 @@ class UpcomingNotificationService {
   bool _initialized = false;
   bool _syncing = false;
   bool _syncAgain = false;
+  AuthTokens? _syncTokens; // whose reminders the next sync run is for
+  int _session = 0; // goes up on logout, so a sync still running for the old user stops
   bool _launchChecked = false;
   int? _conversationId;
 
@@ -217,6 +219,7 @@ class UpcomingNotificationService {
     if (conversationId != null) {
       _conversationId = conversationId;
     }
+    _syncTokens = tokens; // a merged re-run is for the latest caller, never an earlier user
     if (_syncing) {
       _syncAgain = true;
       return;
@@ -225,16 +228,23 @@ class UpcomingNotificationService {
     try {
       do {
         _syncAgain = false;
-        await _syncOnce(tokens);
+        final current = _syncTokens;
+        if (current == null) break; // logged out meanwhile
+        try {
+          await _syncOnce(current, _session);
+        } catch (e, st) {
+          debugPrint('Notification sync failed: $e\n$st');
+        }
       } while (_syncAgain);
-    } catch (e, st) {
-      debugPrint('Notification sync failed: $e\n$st');
     } finally {
       _syncing = false;
     }
   }
 
-  Future<void> _syncOnce(AuthTokens tokens) async {
+  Future<void> _syncOnce(AuthTokens tokens, int session) async {
+    // After a logout this run belongs to the previous user: it must not touch the device again.
+    bool stale() => session != _session;
+
     await init();
 
     final daily = await isDailyEnabled();
@@ -245,6 +255,7 @@ class UpcomingNotificationService {
     final granted = await hasPermission();
     if (!granted) {
       debugPrint('[notifications] permission not granted; skipping schedule sync.');
+      if (stale()) return;
       await _plugin.cancelAll();
       return;
     }
@@ -275,6 +286,7 @@ class UpcomingNotificationService {
         to: last,
       );
     }
+    if (stale()) return;
     events.sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
     for (final event in events) {
       debugPrint(
@@ -339,13 +351,16 @@ class UpcomingNotificationService {
     // Never cancel a notification that is on screen (e.g. an alarm ringing right now): the
     // plugin can still list it as pending after it fired. It is cleared when marked done.
     final showing = await _showingIds();
-    for (final pending in await _plugin.pendingNotificationRequests()) {
+    final pendingNow = await _plugin.pendingNotificationRequests();
+    for (final pending in pendingNow) {
+      if (stale()) return;
       if (pending.id == _scheduledTestId) continue; // leave the manual test alone
       if (showing.contains(pending.id)) continue;
       if (careFailed && _isCareId(pending.id)) continue; // offline: keep the alarms we have
       if (!keep.contains(pending.id)) await _plugin.cancel(id: pending.id);
     }
     for (final item in chosen) {
+      if (stale()) return;
       await _schedule(item);
     }
   }
@@ -602,11 +617,20 @@ class UpcomingNotificationService {
   }
 
   // ------------------------------------------------------------- utilities
+  /// Logout: removes every scheduled and showing reminder of the user who was signed in,
+  /// and stops a sync that is still running for them from putting any back.
   Future<void> reset() async {
+    _session++;
+    _syncTokens = null;
+    _syncAgain = false;
     _conversationId = null; // never reuse one user's conversation for the next login
     if (!isSupported) return;
-    await init();
-    await _plugin.cancelAll();
+    try {
+      await init();
+      await _plugin.cancelAll();
+    } catch (e) {
+      debugPrint('[notifications] could not clear reminders on logout: $e');
+    }
   }
 
   /// Instant notification: checks permission and channel setup.

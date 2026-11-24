@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/offline/cached_load.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/brand_colors.dart';
 import '../../../../core/widgets/aurora.dart';
@@ -69,22 +70,39 @@ class _AccountListState extends State<_AccountList> {
   Future<void> _load() async {
     try {
       final token = widget.tokens.accessToken;
-      final patients = await _careService.listPatients(accessToken: token);
-      final counts = await Future.wait(patients.map((p) async {
-        try {
-          final alerts = await _careService.listAlerts(accessToken: token, patientId: p.userId, onlyOpen: true);
-          return MapEntry(p.userId, alerts.length);
-        } catch (_) {
-          return MapEntry(p.userId, 0);
-        }
-      }));
-      if (!mounted) return;
-      setState(() {
-        _patients = patients;
-        _openAlerts = Map.fromEntries(counts);
-      });
+      // the saved list shows straight away (and while offline), then the server's replaces it
+      final offline = await loadCachedThenFresh<(List<CareLink>, Map<int, int>)>(
+        fetch: ({required cacheOnly}) async {
+          final patients = await _careService.listPatients(accessToken: token, cacheOnly: cacheOnly);
+          final counts = await Future.wait(patients.map((p) async {
+            try {
+              final alerts = await _careService.listAlerts(
+                accessToken: token,
+                patientId: p.userId,
+                onlyOpen: true,
+                cacheOnly: cacheOnly,
+              );
+              return MapEntry(p.userId, alerts.length);
+            } catch (_) {
+              return MapEntry(p.userId, 0);
+            }
+          }));
+          return (patients, Map.fromEntries(counts));
+        },
+        onData: (data, {required fromCache}) {
+          if (!mounted) return;
+          setState(() {
+            _patients = data.$1;
+            _openAlerts = data.$2;
+          });
+        },
+      );
+      if (mounted && offline && _patients == null) {
+        setState(() => _error = "You're offline. Nothing saved here yet.");
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      // with a saved list on screen, a failed refresh is not worth replacing it with an error
+      if (mounted && _patients == null) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     }
   }
 

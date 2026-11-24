@@ -55,6 +55,13 @@ class _PatientShellState extends State<PatientShell> {
     super.dispose();
   }
 
+  /// Opening a tab asks the server for the latest (saved data stays on screen meanwhile).
+  void _openTab(int tab) {
+    if (tab == _tab) return;
+    setState(() => _tab = tab);
+    _changes.value++;
+  }
+
   Future<void> _newReminder() async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => AddReminderScreen(tokens: widget.tokens, patientId: widget.link.userId, patientName: widget.link.name)),
@@ -80,7 +87,7 @@ class _PatientShellState extends State<PatientShell> {
         header: header,
         changes: _changes,
         myUserId: _myUserId,
-        onOpenTab: (i) => setState(() => _tab = i),
+        onOpenTab: _openTab,
         onNewReminder: _newReminder,
       ),
       PatientRemindersScreen(tokens: widget.tokens, header: header, changes: _changes, onNewReminder: _newReminder),
@@ -99,7 +106,7 @@ class _PatientShellState extends State<PatientShell> {
               alignment: Alignment.bottomCenter,
               child: FloatingNavBar(
                 currentIndex: _tab,
-                onTap: (i) => setState(() => _tab = i),
+                onTap: _openTab,
                 items: const [
                   (icon: Icons.dashboard_outlined, activeIcon: Icons.dashboard_rounded, label: 'Overview'),
                   (icon: Icons.notifications_none_rounded, activeIcon: Icons.notifications_rounded, label: 'Reminders'),
@@ -127,8 +134,10 @@ class PatientHeaderData {
 
 /// "Viewing Fatima" bar + page header with the patient's avatar and a switch button.
 class PatientPageHeader extends StatelessWidget {
-  const PatientPageHeader({super.key, required this.data, required this.title, this.subtitle});
+  const PatientPageHeader({super.key, required this.data, required this.title, this.subtitle, this.updating = false});
 
+  /// Saved data is shown while the latest is being fetched.
+  final bool updating;
   final PatientHeaderData data;
   final String title;
   final Widget? subtitle;
@@ -175,6 +184,7 @@ class PatientPageHeader extends StatelessWidget {
           title: title,
           titleSize: 24,
           subtitle: subtitle,
+          updating: updating,
           leading: GestureDetector(onTap: data.onSwitch, child: PersonAvatar(name: data.name, size: 46)),
           actions: [
             SquareIconButton(icon: Icons.swap_horiz_rounded, tooltip: 'Switch account', onPressed: data.onSwitch),

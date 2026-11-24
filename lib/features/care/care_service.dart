@@ -85,13 +85,13 @@ class CareService {
   }
 
   /// Patient side: people who look after me.
-  Future<List<CareLink>> listCaretakers({required String accessToken}) async {
-    return _getLinks(accessToken, ApiConfig.careCaretakersPath);
+  Future<List<CareLink>> listCaretakers({required String accessToken, bool cacheOnly = false}) async {
+    return _getLinks(accessToken, ApiConfig.careCaretakersPath, cacheOnly: cacheOnly);
   }
 
   /// Caretaker side: people I look after.
-  Future<List<CareLink>> listPatients({required String accessToken}) async {
-    return _getLinks(accessToken, ApiConfig.carePatientsPath);
+  Future<List<CareLink>> listPatients({required String accessToken, bool cacheOnly = false}) async {
+    return _getLinks(accessToken, ApiConfig.carePatientsPath, cacheOnly: cacheOnly);
   }
 
   /// Caretaker side: link to a patient using the code shown on their phone.
@@ -364,16 +364,9 @@ class CareService {
     throw Exception(_extractErrorMessage(response));
   }
 
-  Future<List<CareLink>> _getLinks(String accessToken, String path) async {
-    final uri = Uri.parse('${ApiConfig.baseUrl}$path');
-    final response = await _client.get(uri, headers: _headers(accessToken));
-
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      final body = jsonDecode(response.body) as List<dynamic>;
-      return body.map((item) => CareLink.fromJson(item as Map<String, dynamic>)).toList();
-    }
-
-    throw Exception(_extractErrorMessage(response));
+  Future<List<CareLink>> _getLinks(String accessToken, String path, {bool cacheOnly = false}) async {
+    final body = await _get(accessToken, path, cacheOnly: cacheOnly) as List<dynamic>;
+    return body.map((item) => CareLink.fromJson(item as Map<String, dynamic>)).toList();
   }
 
   Map<String, String> _headers(String accessToken) {

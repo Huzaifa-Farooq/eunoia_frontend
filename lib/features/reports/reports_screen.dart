@@ -21,7 +21,10 @@ const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 /// Daily, weekly and monthly reports of events and reminders: completed or not.
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key, required this.tokens, this.patientId});
+  const ReportsScreen({super.key, required this.tokens, this.patientId, this.opened});
+
+  /// Fires each time this tab is opened: the page then asks the server for the latest.
+  final Listenable? opened;
 
   final AuthTokens tokens;
 
@@ -38,6 +41,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
   ReportPeriod _period = ReportPeriod.weekly;
   int _offset = 0;
   ProgressReport? _report;
+
+  /// False while the report on screen is still the one for the day/week/month just left.
+  bool _reportIsCurrent = false;
   bool _isLoading = true;
   String? _error;
   int _requestId = 0;
@@ -49,6 +55,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void initState() {
     super.initState();
     _load();
+    widget.opened?.addListener(_onOpened);
+  }
+
+  @override
+  void dispose() {
+    widget.opened?.removeListener(_onOpened);
+    super.dispose();
+  }
+
+  void _onOpened() {
+    if (!_isLoading) _load();
   }
 
   Future<void> _load() async {
@@ -68,7 +85,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
           cacheOnly: cacheOnly,
         ),
         onData: (report, {required fromCache}) {
-          if (mounted && request == _requestId) setState(() => _report = report);
+          if (mounted && request == _requestId) {
+            setState(() {
+              _report = report;
+              _reportIsCurrent = true;
+            });
+          }
         },
       );
       if (mounted && request == _requestId) setState(() => _offline = offline);
@@ -94,7 +116,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void _shift(int delta) {
     final next = _offset + delta;
     if (next > 0) return;
-    setState(() => _offset = next);
+    setState(() {
+      _offset = next;
+      _reportIsCurrent = false;
+    });
     _load();
   }
 
@@ -143,6 +168,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             PageHeader(
               eyebrow: 'PROGRESS',
               title: 'Reports',
+              updating: _isLoading && report != null && _reportIsCurrent,
               actions: [
                 SquareIconButton(
                   icon: Icons.refresh_rounded,
@@ -161,8 +187,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: _RangeNavigator(
                 label: _rangeLabel(),
                 detail: _rangeDetail(),
-                onPrevious: _isLoading ? null : () => _shift(-1),
-                onNext: _offset == 0 || _isLoading ? null : () => _shift(1),
+                onPrevious: () => _shift(-1),
+                onNext: _offset == 0 ? null : () => _shift(1),
               ),
             ),
             if (_offline && !_isLoading)
@@ -193,7 +219,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               )
             else
               AnimatedOpacity(
-                opacity: _isLoading ? 0.5 : 1,
+                opacity: _reportIsCurrent ? 1 : 0.5,
                 duration: const Duration(milliseconds: 150),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
