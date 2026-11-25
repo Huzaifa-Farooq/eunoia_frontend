@@ -160,6 +160,7 @@ class TimelineService {
 		return {
 			'Authorization': 'Bearer $accessToken',
 			'Accept': 'application/json',
+      'ngrok-skip-browser-warning': 'true'
 		};
 	}
 

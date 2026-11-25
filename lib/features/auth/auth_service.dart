@@ -76,7 +76,10 @@ class AuthService {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.registerPath}');
     final response = await _client.post(
       uri,
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({
         'name': name,
         'email': email,
@@ -100,7 +103,10 @@ class AuthService {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.loginPath}');
     final response = await _client.post(
       uri,
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({
         'email': email,
         'password': password,
@@ -121,7 +127,10 @@ class AuthService {
   Future<AuthTokens> verifyCode({required String verificationToken, required String code}) async {
     final response = await _client.post(
       Uri.parse('${ApiConfig.baseUrl}${ApiConfig.verifyCodePath}'),
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({'verification_token': verificationToken, 'code': code}),
     );
     if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -134,7 +143,10 @@ class AuthService {
   Future<CodeChallenge> resendCode(String verificationToken) async {
     final response = await _client.post(
       Uri.parse('${ApiConfig.baseUrl}${ApiConfig.resendCodePath}'),
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({'verification_token': verificationToken}),
     );
     if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -147,7 +159,10 @@ class AuthService {
   Future<CodeChallenge> forgotPassword(String email) async {
     final response = await _client.post(
       Uri.parse('${ApiConfig.baseUrl}${ApiConfig.forgotPasswordPath}'),
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({'email': email}),
     );
     if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -164,7 +179,10 @@ class AuthService {
   }) async {
     final response = await _client.post(
       Uri.parse('${ApiConfig.baseUrl}${ApiConfig.resetPasswordPath}'),
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({'verification_token': verificationToken, 'code': code, 'new_password': newPassword}),
     );
     if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -185,7 +203,10 @@ class AuthService {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.joinPath}');
     final response = await _client.post(
       uri,
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({'code': code}),
     );
 
@@ -207,7 +228,10 @@ class AuthService {
     final uri = Uri.parse('${ApiConfig.baseUrl}${ApiConfig.refreshPath}');
     final response = await _client.post(
       uri,
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json', 
+        'ngrok-skip-browser-warning': 'true'
+        },
       body: jsonEncode({'refresh_token': tokens.refreshToken}),
     );
 

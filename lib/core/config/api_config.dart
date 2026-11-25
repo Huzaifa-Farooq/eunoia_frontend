@@ -2,8 +2,8 @@ import 'package:flutter/foundation.dart';
 
 class ApiConfig {
   static const String _baseUrlOverride = String.fromEnvironment('API_BASE_URL');
-  static const String _mobileLanFallback = 'http://172.0.7.69:8000';
-  // static const String _mobileLanFallback = 'https://dupe-dose-calculate.ngrok-free.dev';
+  // static const String _mobileLanFallback = 'http://172.0.7.69:8000';
+  static const String _mobileLanFallback = 'https://dupe-dose-calculate.ngrok-free.dev';
 
 
   static String get baseUrl {

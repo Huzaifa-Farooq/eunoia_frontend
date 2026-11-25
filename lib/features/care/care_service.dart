@@ -374,6 +374,7 @@ class CareService {
       'Authorization': 'Bearer $accessToken',
       'Accept': 'application/json',
       'Content-Type': 'application/json',
+      'ngrok-skip-browser-warning': 'true'
     };
   }
 
